@@ -1,3 +1,5 @@
+> **ARCHIVED / DEPRECATED**: This repository has been consolidated into the canonical monorepo [**dukaanmitra-ai/Dukaanmitra.in**](https://github.com/dukaanmitra-ai/Dukaanmitra.in) (under `apps/mitra-os-web/` and root `firestore.rules`). Please submit all active feature commits, issues, and pull requests to `dukaanmitra-ai/Dukaanmitra.in`. This repository should be archived as read-only.
+
 # 🪔 Mitra System
 
 > **Business ko AI se jodte hain.** Website se dukaan tak. WhatsApp se machine tak.
