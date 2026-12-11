@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 env:
-  NODE_VERSION: '20'
+  NODE_VERSION: '22'
   PYTHON_VERSION: '3.11'
 
 jobs:
@@ -47,7 +47,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           cd apps/ai-services
-          pip install -r requirements.txt
+          pip install -r requirements.txt pytest httpx
 
       - name: Build Core Engine
         run: |
