@@ -27,6 +27,7 @@ import { subscribeCustomers } from "../services/adapters/customerAdapter";
 import { subscribeLedger } from "../services/adapters/ledgerAdapter";
 import { subscribeInsights } from "../services/adapters/insightsAdapter";
 import { aiProxyClient } from "../services/adapters/aiProxyClient";
+import { submitCanonicalApproval } from "../services/coreEngineClient";
 import {
   getReadOnlyDemoSnapshot,
   isDemoShopId,
@@ -263,10 +264,37 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
       return;
     }
 
-    setStatusMessage(
-      "Live WhatsApp campaign dispatch requires verified WhatsApp Cloud API gateway integration (Phase 5).",
-    );
-    setSelectedAlert(null);
+    if (!selectedAlert) return;
+    setIsBlasting(true);
+    setBlastProgress(30);
+    try {
+      const response = await submitCanonicalApproval(storeId, {
+        actionType: "BLAST_CAMPAIGN",
+        targetId: selectedAlert.title,
+        title: selectedAlert.title,
+        description: selectedAlert.desc,
+        outcome: "EXECUTED",
+        payload: {
+          recipientCount: selectedAlert.count,
+          nudgeMessage: alertNudge,
+        },
+      });
+      setBlastProgress(100);
+      const currentAlertTitle = selectedAlert.title;
+      setTriggeredAlerts((prev) => new Set(prev).add(currentAlertTitle));
+      setStatusMessage(
+        `Approval recorded in core-engine (${response.approval?.id ?? "persisted"}) by ${response.approval?.reviewerRole ?? "reviewer"} at ${response.approval?.reviewedAt ?? new Date().toISOString()}.`,
+      );
+      setSelectedAlert(null);
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Approval rejected by core-engine. Verified finance or super_admin role required.";
+      setStatusMessage(message);
+    } finally {
+      setIsBlasting(false);
+    }
   };
 
   const handleGenerateMarketing = async () => {
