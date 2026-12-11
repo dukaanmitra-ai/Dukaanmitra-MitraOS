@@ -1,0 +1,236 @@
+{
+  "version": "1.0.0",
+  "roles": [
+    "super_admin",
+    "sales_rep",
+    "delivery_lead",
+    "finance",
+    "client"
+  ],
+  "surfaces": [
+    "studio_os",
+    "desktop",
+    "consumer_app",
+    "copilot"
+  ],
+  "nonHumanActors": [
+    "ai_agent",
+    "bot",
+    "ai",
+    "system"
+  ],
+  "legacyRoleMap": {
+    "owner": "client",
+    "manager": "delivery_lead",
+    "accountant": "finance",
+    "auditor": "finance",
+    "salesman": "sales_rep",
+    "staff": "delivery_lead",
+    "viewer": "sales_rep",
+    "cashier": "client",
+    "franchise_admin": "delivery_lead",
+    "partner": "sales_rep",
+    "customer": "client",
+    "vendor": "delivery_lead",
+    "super_admin": "super_admin"
+  },
+  "roleMatrix": {
+    "super_admin": {
+      "tenantScoped": false,
+      "canApproveProposals": true,
+      "surfaces": [
+        "studio_os",
+        "desktop",
+        "consumer_app",
+        "copilot"
+      ],
+      "permissions": [
+        "read:growth",
+        "write:growth",
+        "read:leads",
+        "write:leads",
+        "read:onboarding",
+        "write:onboarding",
+        "read:sales",
+        "write:sales",
+        "delete:sales",
+        "read:inventory",
+        "write:inventory",
+        "delete:inventory",
+        "read:delivery",
+        "write:delivery",
+        "read:procurement",
+        "write:procurement",
+        "read:customers",
+        "write:customers",
+        "read:khata",
+        "write:khata",
+        "read:finance",
+        "write:finance",
+        "read:proposals",
+        "approve:proposals",
+        "reject:proposals",
+        "read:audit",
+        "manage:staff",
+        "manage:settings",
+        "manage:roles",
+        "approve:discounts",
+        "approve:returns",
+        "export:data"
+      ],
+      "copilotIntents": [
+        "sales_summary",
+        "khata_balance",
+        "khata_debit_proposal",
+        "inventory_read",
+        "inventory_write",
+        "growth_metrics",
+        "finance_summary",
+        "proposal_list",
+        "proposal_approve"
+      ],
+      "sandboxAgents": [
+        "inventory",
+        "procurement",
+        "pricing",
+        "marketing",
+        "shopping",
+        "credit_recovery"
+      ]
+    },
+    "sales_rep": {
+      "tenantScoped": true,
+      "canApproveProposals": false,
+      "surfaces": [
+        "studio_os",
+        "copilot"
+      ],
+      "permissions": [
+        "read:growth",
+        "write:growth",
+        "read:leads",
+        "write:leads",
+        "read:onboarding",
+        "write:onboarding",
+        "read:customers"
+      ],
+      "copilotIntents": [
+        "growth_metrics"
+      ],
+      "sandboxAgents": [
+        "marketing",
+        "shopping"
+      ]
+    },
+    "delivery_lead": {
+      "tenantScoped": true,
+      "canApproveProposals": false,
+      "surfaces": [
+        "desktop",
+        "copilot"
+      ],
+      "permissions": [
+        "read:inventory",
+        "write:inventory",
+        "read:delivery",
+        "write:delivery",
+        "read:procurement",
+        "write:procurement",
+        "manage:staff"
+      ],
+      "copilotIntents": [
+        "inventory_read",
+        "inventory_write"
+      ],
+      "sandboxAgents": [
+        "inventory",
+        "procurement",
+        "shopping"
+      ]
+    },
+    "finance": {
+      "tenantScoped": true,
+      "canApproveProposals": true,
+      "surfaces": [
+        "studio_os",
+        "desktop",
+        "copilot"
+      ],
+      "permissions": [
+        "read:sales",
+        "read:khata",
+        "read:finance",
+        "write:finance",
+        "read:proposals",
+        "approve:proposals",
+        "reject:proposals",
+        "read:audit",
+        "export:data"
+      ],
+      "copilotIntents": [
+        "sales_summary",
+        "khata_balance",
+        "khata_debit_proposal",
+        "finance_summary",
+        "proposal_list",
+        "proposal_approve"
+      ],
+      "sandboxAgents": [
+        "pricing",
+        "credit_recovery"
+      ]
+    },
+    "client": {
+      "tenantScoped": true,
+      "canApproveProposals": true,
+      "surfaces": [
+        "desktop",
+        "consumer_app",
+        "copilot"
+      ],
+      "permissions": [
+        "read:sales",
+        "write:sales",
+        "read:inventory",
+        "write:inventory",
+        "read:delivery",
+        "write:delivery",
+        "read:procurement",
+        "write:procurement",
+        "read:customers",
+        "write:customers",
+        "read:khata",
+        "write:khata",
+        "read:finance",
+        "write:finance",
+        "read:proposals",
+        "approve:proposals",
+        "reject:proposals",
+        "read:audit",
+        "manage:staff",
+        "manage:settings",
+        "approve:discounts",
+        "approve:returns",
+        "export:data"
+      ],
+      "copilotIntents": [
+        "sales_summary",
+        "khata_balance",
+        "khata_debit_proposal",
+        "inventory_read",
+        "inventory_write",
+        "finance_summary",
+        "proposal_list",
+        "proposal_approve"
+      ],
+      "sandboxAgents": [
+        "inventory",
+        "procurement",
+        "pricing",
+        "marketing",
+        "shopping",
+        "credit_recovery"
+      ]
+    }
+  }
+}

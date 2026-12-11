@@ -2,10 +2,29 @@ import crypto from "crypto";
 import { getAuth } from "firebase-admin/auth";
 import { adminDb } from "@/lib/firebase-admin";
 
+export type CanonicalNextRole =
+  | "super_admin"
+  | "sales_rep"
+  | "delivery_lead"
+  | "finance"
+  | "client";
+
+const VALID_NEXT_ROLES = new Set<CanonicalNextRole>([
+  "super_admin",
+  "sales_rep",
+  "delivery_lead",
+  "finance",
+  "client",
+]);
+
+export function isCanonicalNextRole(role: unknown): role is CanonicalNextRole {
+  return typeof role === "string" && VALID_NEXT_ROLES.has(role as CanonicalNextRole);
+}
+
 export interface NextServerAuthContext {
   readonly uid: string;
   readonly email: string;
-  readonly role: "owner" | "staff" | "franchise_admin" | "super_admin";
+  readonly role: CanonicalNextRole;
   readonly status: "active" | "pending" | "suspended";
   readonly shopId: string | null;
   readonly authTimeMs: number;
@@ -86,12 +105,21 @@ export async function verifyNextRequestAuth(
   const role = data.role;
   const status = data.status;
 
-  if (
-    role !== "owner" &&
-    role !== "staff" &&
-    role !== "franchise_admin" &&
-    role !== "super_admin"
-  ) {
+  if (!isCanonicalNextRole(role)) {
+    console.warn(
+      JSON.stringify({
+        event: "rbac.denied",
+        service: "dukaan-in-next",
+        surface: "studio_os",
+        actorId: decoded.uid,
+        role: typeof role === "string" ? role : null,
+        action: "auth.verify_next_request",
+        resource: request.url,
+        reason: `Account role '${String(role)}' is not a valid canonical 5-tier role.`,
+        statusCode: 403,
+        timestamp: new Date().toISOString(),
+      }),
+    );
     throw new NextAuthError(403, "INVALID_ROLE", "Account role is invalid.");
   }
 

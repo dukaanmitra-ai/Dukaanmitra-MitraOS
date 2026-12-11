@@ -113,10 +113,23 @@ export async function POST(request: NextRequest) {
 
     const targetShopId = validated.data.action!.payload!.shopId!;
 
-    // 2. Enforce strict tenant isolation & role check server-side
-    if (authCtx.role === 'franchise_admin') {
+    // 2. Enforce strict tenant isolation & 5-tier RBAC role check server-side
+    if (authCtx.role === 'sales_rep' || authCtx.role === 'delivery_lead') {
+      console.warn(JSON.stringify({
+        event: 'rbac.denied',
+        service: 'dukaan-in-next',
+        surface: 'studio_os',
+        actorId: authCtx.uid,
+        role: authCtx.role,
+        tenantId: targetShopId,
+        action: 'execute-action',
+        resource: '/api/execute-action',
+        reason: `Role '${authCtx.role}' is not authorized for financial ledger mutations.`,
+        statusCode: 403,
+        timestamp: new Date().toISOString(),
+      }));
       return NextResponse.json(
-        { success: false, message: 'Franchise admins cannot execute shop mutations.' },
+        { success: false, message: `Role '${authCtx.role}' cannot execute financial shop mutations.` },
         { status: 403 },
       );
     }

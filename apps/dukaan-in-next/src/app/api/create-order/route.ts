@@ -51,8 +51,21 @@ export async function POST(request: Request) {
     }
     const { shopId, plan } = validation.data;
 
-    // Enforce verified shop ownership
-    if (authCtx.role !== 'super_admin' && (authCtx.role !== 'owner' || authCtx.shopId !== shopId)) {
+    // Enforce verified shop ownership (canonical 'client' tier or 'super_admin')
+    if (authCtx.role !== 'super_admin' && (authCtx.role !== 'client' || authCtx.shopId !== shopId)) {
+      console.warn(JSON.stringify({
+        event: 'rbac.denied',
+        service: 'dukaan-in-next',
+        surface: 'consumer_app',
+        actorId: authCtx.uid,
+        role: authCtx.role,
+        tenantId: shopId,
+        action: 'billing.create_order',
+        resource: '/api/create-order',
+        reason: `Role '${authCtx.role}' is not authorized to create billing orders for shop '${shopId}'.`,
+        statusCode: 403,
+        timestamp: new Date().toISOString(),
+      }));
       return NextResponse.json({ message: 'Forbidden' }, { status: 403 });
     }
 

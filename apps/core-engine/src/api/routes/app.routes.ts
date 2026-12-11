@@ -20,7 +20,10 @@ export function createAppRoutes(eventRouter: EventRouter, prisma: PrismaClient):
   router.post(
     '/sales',
     requireCoreAuth,
-    requireStoreAccess((req) => req.body?.storeId || (req as CoreAuthenticatedRequest).coreAuth?.storeId || undefined),
+    requireStoreAccess(
+      (req) => req.body?.storeId || (req as CoreAuthenticatedRequest).coreAuth?.storeId || undefined,
+      { requiredPermission: 'write:sales' },
+    ),
     async (req: Request, res: Response) => {
       try {
         const verifiedStoreId =
@@ -77,7 +80,7 @@ export function createAppRoutes(eventRouter: EventRouter, prisma: PrismaClient):
   router.get(
     '/stores/:storeId/inventory',
     requireCoreAuth,
-    requireStoreAccess((req) => req.params.storeId, { allowFranchiseRead: true }),
+    requireStoreAccess((req) => req.params.storeId, { allowFranchiseRead: true, requiredPermission: 'read:inventory' }),
     async (req: Request, res: Response) => {
       const snapshot = await inventory.stockSnapshot(req.params.storeId);
       res.json({ success: true, inventory: snapshot });
@@ -87,7 +90,7 @@ export function createAppRoutes(eventRouter: EventRouter, prisma: PrismaClient):
   router.get(
     '/stores/:storeId/low-stock',
     requireCoreAuth,
-    requireStoreAccess((req) => req.params.storeId, { allowFranchiseRead: true }),
+    requireStoreAccess((req) => req.params.storeId, { allowFranchiseRead: true, requiredPermission: 'read:inventory' }),
     async (req: Request, res: Response) => {
       const items = await inventory.lowStockProducts(req.params.storeId);
       res.json({ success: true, items });
@@ -97,7 +100,10 @@ export function createAppRoutes(eventRouter: EventRouter, prisma: PrismaClient):
   router.post(
     '/inventory/intent',
     requireCoreAuth,
-    requireStoreAccess((req) => req.body?.storeId || (req as CoreAuthenticatedRequest).coreAuth?.storeId || undefined),
+    requireStoreAccess(
+      (req) => req.body?.storeId || (req as CoreAuthenticatedRequest).coreAuth?.storeId || undefined,
+      { requiredPermission: 'write:inventory' },
+    ),
     async (req: Request, res: Response) => {
       try {
         const verifiedStoreId =
@@ -120,7 +126,7 @@ export function createAppRoutes(eventRouter: EventRouter, prisma: PrismaClient):
   router.patch(
     '/products/:id',
     requireCoreAuth,
-    requireProductStoreAccess(prisma),
+    requireProductStoreAccess(prisma, { requiredPermission: 'write:inventory' }),
     async (req: Request, res: Response) => {
       try {
         const product = await inventory.editProduct(req.params.id, req.body);
@@ -134,7 +140,7 @@ export function createAppRoutes(eventRouter: EventRouter, prisma: PrismaClient):
   router.post(
     '/products/:id/archive',
     requireCoreAuth,
-    requireProductStoreAccess(prisma, { requireOwner: true }),
+    requireProductStoreAccess(prisma, { requireOwner: true, requiredPermission: 'write:inventory' }),
     async (req: Request, res: Response) => {
       await inventory.archiveProduct(req.params.id);
       res.json({ success: true });
@@ -144,7 +150,7 @@ export function createAppRoutes(eventRouter: EventRouter, prisma: PrismaClient):
   router.post(
     '/stores/:storeId/seed',
     requireCoreAuth,
-    requireStoreAccess((req) => req.params.storeId, { requireOwner: true }),
+    requireStoreAccess((req) => req.params.storeId, { requireOwner: true, requiredPermission: 'manage:settings' }),
     async (req: Request, res: Response) => {
       try {
         const result = await inventory.seedFromTemplate(req.params.storeId, req.body.templateKey);
@@ -211,6 +217,7 @@ export function createAppRoutes(eventRouter: EventRouter, prisma: PrismaClient):
     requireCoreAuth,
     requireStoreAccess((req) => req.body?.storeId || (req as CoreAuthenticatedRequest).coreAuth?.storeId || undefined, {
       requireOwner: true,
+      requiredPermission: 'manage:settings',
     }),
     async (req: Request, res: Response) => {
       try {

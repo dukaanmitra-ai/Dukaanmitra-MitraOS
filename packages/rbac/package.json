@@ -1,0 +1,23 @@
+{
+  "name": "@dukaanmitra/rbac",
+  "version": "1.0.0",
+  "description": "Canonical 5-tier RBAC contract, permission matrix, legacy role migration mapper, and structured denial audit helpers for DukaanMitra OS (TypeScript + Python).",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "require": "./index.js",
+      "import": "./src/index.ts"
+    },
+    "./fixtures/rbac-matrix.json": "./fixtures/rbac-matrix.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "src",
+    "fixtures",
+    "python"
+  ],
+  "license": "ISC"
+}

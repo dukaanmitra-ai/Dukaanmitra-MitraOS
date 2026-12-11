@@ -1,8 +1,16 @@
 import crypto from 'crypto';
 import { NextFunction, Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
+import {
+  CanonicalRole,
+  RbacPermission,
+  VALID_CANONICAL_ROLES,
+  buildDenialAuditRecord,
+  hasPermission,
+  isCanonicalRole,
+} from '@dukaanmitra/rbac';
 
-export type CoreRole = 'owner' | 'staff' | 'franchise_admin' | 'super_admin';
+export type CoreRole = CanonicalRole;
 
 export interface CoreAuthContext {
   readonly uid: string;
@@ -16,12 +24,32 @@ export interface CoreAuthenticatedRequest extends Request {
   rawBody?: Buffer;
 }
 
-const VALID_ROLES = new Set<CoreRole>([
-  'owner',
-  'staff',
-  'franchise_admin',
-  'super_admin',
-]);
+export const VALID_ROLES: ReadonlySet<CoreRole> = VALID_CANONICAL_ROLES;
+
+export interface StoreAccessOptions {
+  requireOwner?: boolean;
+  allowFranchiseRead?: boolean;
+  requiredPermission?: RbacPermission;
+  allowedRoles?: readonly CoreRole[];
+}
+
+function logRbacDenial(params: {
+  actorId?: string | null;
+  role?: string | null;
+  action: string;
+  resource: string;
+  tenantId?: string | null;
+  reason: string;
+  requiredPermissions?: readonly string[];
+  statusCode?: 401 | 403;
+}): void {
+  const record = buildDenialAuditRecord({
+    service: 'core-engine',
+    surface: 'desktop',
+    ...params,
+  });
+  console.warn(JSON.stringify(record));
+}
 
 export function timingSafeEqualStr(a: string, b: string): boolean {
   if (!a || !b) return false;
@@ -34,7 +62,7 @@ export function timingSafeEqualStr(a: string, b: string): boolean {
 /**
  * Verifies a signed internal gateway context header (`X-Core-Auth-Context` base64url JSON +
  * `X-Core-Auth-Signature` HMAC-SHA256 hex using `CORE_ENGINE_INTERNAL_SECRET`).
- * Enforces a 60-second replay window (`iat` / `exp`).
+ * Validates that the role is one of the 5 canonical RBAC tiers and enforces replay window (`exp`).
  */
 export function verifySignedCoreContext(
   encodedContext: string | undefined,
@@ -66,7 +94,15 @@ export function verifySignedCoreContext(
     };
 
     if (typeof parsed.uid !== 'string' || !parsed.uid.trim()) return null;
-    if (typeof parsed.role !== 'string' || !VALID_ROLES.has(parsed.role as CoreRole)) {
+    if (!isCanonicalRole(parsed.role) || !VALID_ROLES.has(parsed.role)) {
+      logRbacDenial({
+        actorId: parsed.uid.trim(),
+        role: typeof parsed.role === 'string' ? parsed.role : null,
+        action: 'auth.verify_signed_context',
+        resource: 'core-engine',
+        reason: `Unrecognized role '${String(parsed.role)}'`,
+        statusCode: 401,
+      });
       return null;
     }
     if (typeof parsed.exp !== 'number' || parsed.exp * 1000 <= nowMs) {
@@ -84,7 +120,7 @@ export function verifySignedCoreContext(
 
     return Object.freeze({
       uid: parsed.uid.trim(),
-      role: parsed.role as CoreRole,
+      role: parsed.role,
       shopId,
       storeId,
     });
@@ -108,6 +144,12 @@ export function requireCoreAuth(
   );
 
   if (!signedCtx) {
+    logRbacDenial({
+      action: `${req.method} ${req.path}`,
+      resource: req.originalUrl || req.path,
+      reason: 'Missing or invalid verified server auth context',
+      statusCode: 401,
+    });
     res.status(401).json({
       success: false,
       error: 'Authentication required. Missing or invalid verified server auth context.',
@@ -120,11 +162,11 @@ export function requireCoreAuth(
 }
 
 /**
- * Enforces strict tenant isolation against the verified CoreAuthContext.
+ * Enforces strict 5-tier RBAC role boundaries and tenant isolation against the verified CoreAuthContext.
  */
 export function requireStoreAccess(
   extractStoreId: (req: Request) => string | undefined,
-  options: { requireOwner?: boolean; allowFranchiseRead?: boolean } = {},
+  options: StoreAccessOptions = {},
 ) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const ctx = (req as CoreAuthenticatedRequest).coreAuth;
@@ -144,32 +186,74 @@ export function requireStoreAccess(
       return;
     }
 
-    if (ctx.role === 'franchise_admin') {
-      if (options.allowFranchiseRead && !options.requireOwner) {
+    if (options.allowedRoles && !options.allowedRoles.includes(ctx.role)) {
+      const reason = `Forbidden: role '${ctx.role}' is not allowed on this route.`;
+      logRbacDenial({
+        actorId: ctx.uid,
+        role: ctx.role,
+        tenantId: targetStoreId,
+        action: `${req.method} ${req.path}`,
+        resource: req.originalUrl || req.path,
+        reason,
+        statusCode: 403,
+      });
+      res.status(403).json({ success: false, error: reason });
+      return;
+    }
+
+    if (options.requiredPermission && !hasPermission(ctx.role, options.requiredPermission)) {
+      const reason = `Forbidden: role '${ctx.role}' lacks permission '${options.requiredPermission}'.`;
+      logRbacDenial({
+        actorId: ctx.uid,
+        role: ctx.role,
+        tenantId: targetStoreId,
+        action: `${req.method} ${req.path}`,
+        resource: req.originalUrl || req.path,
+        reason,
+        requiredPermissions: [options.requiredPermission],
+        statusCode: 403,
+      });
+      res.status(403).json({ success: false, error: reason });
+      return;
+    }
+
+    if (options.requireOwner && ctx.role !== 'client') {
+      const reason = `Forbidden: merchant client owner role is required (caller role: '${ctx.role}').`;
+      logRbacDenial({
+        actorId: ctx.uid,
+        role: ctx.role,
+        tenantId: targetStoreId,
+        action: `${req.method} ${req.path}`,
+        resource: req.originalUrl || req.path,
+        reason,
+        statusCode: 403,
+      });
+      res.status(403).json({ success: false, error: reason });
+      return;
+    }
+
+    // Tenant isolation for store-scoped tiers
+    const allowedStore = ctx.storeId || ctx.shopId;
+    if (!allowedStore || allowedStore !== targetStoreId) {
+      const canCrossStoreRead =
+        Boolean(options.allowFranchiseRead) &&
+        !options.requireOwner &&
+        (ctx.role === 'finance' || ctx.role === 'delivery_lead');
+      if (canCrossStoreRead) {
         next();
         return;
       }
-      res.status(403).json({
-        success: false,
-        error: 'Franchise admin is not authorized for store mutations.',
+      const reason = 'Forbidden: cross-tenant store access denied.';
+      logRbacDenial({
+        actorId: ctx.uid,
+        role: ctx.role,
+        tenantId: targetStoreId,
+        action: `${req.method} ${req.path}`,
+        resource: req.originalUrl || req.path,
+        reason,
+        statusCode: 403,
       });
-      return;
-    }
-
-    const allowedStore = ctx.storeId || ctx.shopId;
-    if (!allowedStore || allowedStore !== targetStoreId) {
-      res.status(403).json({
-        success: false,
-        error: 'Forbidden: cross-tenant store access denied.',
-      });
-      return;
-    }
-
-    if (options.requireOwner && ctx.role !== 'owner') {
-      res.status(403).json({
-        success: false,
-        error: 'Forbidden: shop owner role is required.',
-      });
+      res.status(403).json({ success: false, error: reason });
       return;
     }
 
@@ -178,11 +262,11 @@ export function requireStoreAccess(
 }
 
 /**
- * Verifies the target product belongs to the caller's authorized store before mutation.
+ * Verifies the target product belongs to the caller's authorized store and role permissions before mutation.
  */
 export function requireProductStoreAccess(
   prisma: PrismaClient,
-  options: { requireOwner?: boolean } = {},
+  options: { requireOwner?: boolean; requiredPermission?: RbacPermission } = {},
 ) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const ctx = (req as CoreAuthenticatedRequest).coreAuth;
@@ -213,20 +297,51 @@ export function requireProductStoreAccess(
         return;
       }
 
-      const allowedStore = ctx.storeId || ctx.shopId;
-      if (!allowedStore || product.storeId !== allowedStore) {
-        res.status(403).json({
-          success: false,
-          error: 'Forbidden: product does not belong to your authorized store.',
+      const requiredPerm = options.requiredPermission ?? 'write:inventory';
+      if (!hasPermission(ctx.role, requiredPerm)) {
+        const reason = `Forbidden: role '${ctx.role}' lacks permission '${requiredPerm}'.`;
+        logRbacDenial({
+          actorId: ctx.uid,
+          role: ctx.role,
+          tenantId: product.storeId,
+          action: `${req.method} ${req.path}`,
+          resource: req.originalUrl || req.path,
+          reason,
+          requiredPermissions: [requiredPerm],
+          statusCode: 403,
         });
+        res.status(403).json({ success: false, error: reason });
         return;
       }
 
-      if (options.requireOwner && ctx.role !== 'owner') {
-        res.status(403).json({
-          success: false,
-          error: 'Forbidden: shop owner role is required.',
+      const allowedStore = ctx.storeId || ctx.shopId;
+      if (!allowedStore || product.storeId !== allowedStore) {
+        const reason = 'Forbidden: product does not belong to your authorized store.';
+        logRbacDenial({
+          actorId: ctx.uid,
+          role: ctx.role,
+          tenantId: product.storeId,
+          action: `${req.method} ${req.path}`,
+          resource: req.originalUrl || req.path,
+          reason,
+          statusCode: 403,
         });
+        res.status(403).json({ success: false, error: reason });
+        return;
+      }
+
+      if (options.requireOwner && ctx.role !== 'client') {
+        const reason = `Forbidden: merchant client owner role is required (caller role: '${ctx.role}').`;
+        logRbacDenial({
+          actorId: ctx.uid,
+          role: ctx.role,
+          tenantId: product.storeId,
+          action: `${req.method} ${req.path}`,
+          resource: req.originalUrl || req.path,
+          reason,
+          statusCode: 403,
+        });
+        res.status(403).json({ success: false, error: reason });
         return;
       }
 
