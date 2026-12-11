@@ -7,6 +7,7 @@ services:
     plan: starter
     region: singapore
     branch: main
+    autoDeploy: false
     healthCheckPath: /api/v1/health
     envVars:
       - key: NODE_ENV
@@ -31,7 +32,8 @@ services:
     plan: free
     region: singapore
     branch: main
-    buildCommand: npm --prefix apps/mitra-os-web install && npm --prefix apps/mitra-os-web run build
+    autoDeploy: false
+    buildCommand: npm --prefix apps/mitra-os-web ci && npm --prefix apps/mitra-os-web run build
     staticPublishPath: ./apps/mitra-os-web/dist
     routes:
       - type: rewrite
@@ -45,7 +47,8 @@ services:
     plan: starter
     region: singapore
     branch: main
-    buildCommand: npm --prefix apps/dukaan-in-next install && npm --prefix apps/dukaan-in-next run build
+    autoDeploy: false
+    buildCommand: npm --prefix apps/dukaan-in-next ci && npm --prefix apps/dukaan-in-next run build
     startCommand: npm --prefix apps/dukaan-in-next start
     envVars:
       - key: NODE_ENV
