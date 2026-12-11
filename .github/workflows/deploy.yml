@@ -95,33 +95,8 @@ jobs:
           api-key: ${{ secrets.RENDER_API_KEY }}
           wait-for-success: true
 
-  # Deploy to Vercel (Frontend)
-  deploy-vercel:
-    needs: test-and-build
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Deploy MitraOS to Vercel
-        uses: amondnet/vercel-action@v25
-        with:
-          vercel-token: ${{ secrets.VERCEL_TOKEN }}
-          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
-          vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID_MITRAOS }}
-          vercel-args: '--prod'
-          working-directory: ./apps/mitra-os-web
-
-      - name: Deploy Dukaan.in to Vercel
-        uses: amondnet/vercel-action@v25
-        with:
-          vercel-token: ${{ secrets.VERCEL_TOKEN }}
-          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
-          vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID_DUKAANIN }}
-          vercel-args: '--prod'
-          working-directory: ./apps/dukaan-in-next
+  # Frontend Vercel deployments for dukaanmitra.in are consolidated exclusively
+  # in dukaanmitra-ai/Dukaanmitra.in and intentionally disabled in this repo.
 
   # Docker Build and Push
   docker-build:
