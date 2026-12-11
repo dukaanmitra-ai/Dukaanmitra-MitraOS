@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 env:
-  NODE_VERSION: '20'
+  NODE_VERSION: '22'
   PYTHON_VERSION: '3.11'
 
 jobs:
@@ -30,19 +30,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install Core Engine dependencies
-        run: |
-          cd apps/core-engine
-          npm ci
-
-      - name: Install MitraOS dependencies
-        run: |
-          cd apps/mitra-os-web
-          npm ci
-
-      - name: Install Dukaan.in dependencies
-        run: |
-          cd apps/dukaan-in-next
-          npm ci
+        run: npm --prefix apps/core-engine ci
 
       - name: Install Python dependencies
         run: |
@@ -50,19 +38,7 @@ jobs:
           pip install -r requirements.txt pytest httpx
 
       - name: Build Core Engine
-        run: |
-          cd apps/core-engine
-          npm run build
-
-      - name: Build MitraOS
-        run: |
-          cd apps/mitra-os-web
-          npm run build
-
-      - name: Build Dukaan.in
-        run: |
-          cd apps/dukaan-in-next
-          npm run build
+        run: npm --prefix apps/core-engine run build
 
       - name: Run Python tests
         run: |
@@ -75,8 +51,6 @@ jobs:
           name: build-artifacts
           path: |
             apps/core-engine/dist
-            apps/mitra-os-web/dist
-            apps/dukaan-in-next/.next
 
   # Deploy to Render
   deploy-render:
