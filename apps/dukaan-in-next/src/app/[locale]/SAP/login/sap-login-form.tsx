@@ -84,7 +84,7 @@ export default function SAPLoginForm() {
                 displayName: user.displayName,
                 photoURL: user.photoURL,
                 createdAt: serverTimestamp(),
-                role: "owner", // Super admin promotion is a manual DB operation
+                role: "client", // Super admin promotion is a manual DB operation
                 status: "active",
                 lastLogin: serverTimestamp(),
             };
@@ -93,7 +93,7 @@ export default function SAPLoginForm() {
             const permissionError = new FirestorePermissionError({
                 path: `users/${user.uid}`,
                 operation: 'write',
-                requestResourceData: { uid: user.uid, email: user.email, role: 'owner', status: 'active' },
+                requestResourceData: { uid: user.uid, email: user.email, role: 'client', status: 'active' },
             });
             errorEmitter.emit('permission-error', permissionError);
             toast({

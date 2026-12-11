@@ -84,7 +84,7 @@ export default function LoginForm() {
           displayName: user.displayName,
           photoURL: user.photoURL,
           createdAt: serverTimestamp(),
-          role: "owner",
+          role: "client",
           status: "active",
           lastLogin: serverTimestamp(),
         };
@@ -93,7 +93,7 @@ export default function LoginForm() {
         const permissionError = new FirestorePermissionError({
           path: `users/${user.uid}`,
           operation: 'write',
-          requestResourceData: { uid: user.uid, email: user.email, role: 'owner', status: 'active' },
+          requestResourceData: { uid: user.uid, email: user.email, role: 'client', status: 'active' },
         });
         errorEmitter.emit('permission-error', permissionError);
         toast({

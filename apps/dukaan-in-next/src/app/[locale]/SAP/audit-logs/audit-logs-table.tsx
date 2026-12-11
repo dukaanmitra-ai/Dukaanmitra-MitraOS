@@ -19,9 +19,10 @@ const formatDate = (date: any) => {
 const renderRoleBadge = (role: string) => {
     switch(role) {
         case 'super_admin': return <Badge className="bg-primary text-primary-foreground hover:bg-primary/80">Super Admin</Badge>;
-        case 'franchise_admin': return <Badge variant="secondary">Franchise Admin</Badge>;
-        case 'owner': return <Badge variant="outline">Owner</Badge>;
-        case 'staff': return <Badge variant="outline">Staff</Badge>;
+        case 'finance': return <Badge variant="secondary">Finance</Badge>;
+        case 'delivery_lead': return <Badge variant="secondary">Delivery Lead</Badge>;
+        case 'sales_rep': return <Badge variant="outline">Sales Rep</Badge>;
+        case 'client': return <Badge variant="outline">Client</Badge>;
         default: return <Badge variant="outline">{role}</Badge>;
     }
 }
