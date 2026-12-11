@@ -101,7 +101,7 @@ export class EventStore {
           take: limit,
         });
 
-        return events.map(event => ({
+        return events.map((event: any) => ({
           id: event.id,
           type: event.type as any,
           source: event.source as any,

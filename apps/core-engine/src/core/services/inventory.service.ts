@@ -181,7 +181,7 @@ export class InventoryService {
       const normalized = sku.toLowerCase().replace(/[^a-z0-9]/g, '');
       const candidates = await this.prisma.product.findMany({ where: { storeId, isActive: true } });
       return candidates.find(
-        (p) => p.sku.toLowerCase().replace(/[^a-z0-9]/g, '') === normalized ||
+        (p: any) => p.sku.toLowerCase().replace(/[^a-z0-9]/g, '') === normalized ||
                p.name.toLowerCase().includes(sku.toLowerCase())
       ) ?? null;
     }
@@ -193,7 +193,7 @@ export class InventoryService {
     const products = await this.prisma.product.findMany({
       where: { storeId, isActive: true, isService: false },
     });
-    return products.filter((p) => p.currentStock <= p.lowStockAlert);
+    return products.filter((p: any) => p.currentStock <= p.lowStockAlert);
   }
 
   /** Full stock snapshot for app display / reports. */
