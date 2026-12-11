@@ -3,8 +3,20 @@ name: DukaanMitra Cloud-Native Deployment
 on:
   push:
     branches: [main]
+    paths:
+      - 'apps/**'
+      - 'Dockerfile'
+      - 'docker-compose.yml'
+      - 'render.yaml'
+      - 'vercel.json'
   pull_request:
     branches: [main]
+    paths:
+      - 'apps/**'
+      - 'Dockerfile'
+      - 'docker-compose.yml'
+      - 'render.yaml'
+      - 'vercel.json'
 
 env:
   NODE_VERSION: '20'
