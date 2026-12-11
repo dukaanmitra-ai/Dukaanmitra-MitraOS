@@ -21,10 +21,11 @@ import {
 } from "./types";
 
 const VALID_ROLES = new Set<MvpRole>([
-  "owner",
-  "staff",
-  "franchise_admin",
   "super_admin",
+  "sales_rep",
+  "delivery_lead",
+  "finance",
+  "client",
 ]);
 
 const VALID_USER_STATUSES = new Set<UserAccountStatus>([
@@ -233,7 +234,7 @@ export function parseMvpRole(rawRole: unknown): MvpRole {
 }
 
 export function mapMvpRoleToLegacyRole(role: MvpRole): LegacyUiRole {
-  if (role === "super_admin" || role === "franchise_admin") {
+  if (role === "super_admin" || role === "finance") {
     return "superadmin";
   }
   return "merchant";

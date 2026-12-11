@@ -25,8 +25,8 @@ import {
 } from "./types";
 
 /**
- * Reads `metrics/global` strictly for `super_admin` or `franchise_admin`.
- * Ordinary shop owners and staff are rejected with `FORBIDDEN`.
+ * Reads `metrics/global` strictly for `super_admin`.
+ * Non-admin roles are rejected with `FORBIDDEN`.
  */
 export async function getGlobalMetrics(
   session: AuthSession | null | undefined,
@@ -47,7 +47,7 @@ export async function getGlobalMetrics(
 }
 
 /**
- * Lists all platform shops from `shops` strictly for `super_admin` or `franchise_admin`.
+ * Lists all platform shops from `shops` strictly for `super_admin`.
  * Never falls back to fabricated dummy stores.
  */
 export async function getAllShops(
@@ -70,7 +70,7 @@ export async function getAllShops(
 }
 
 /**
- * Real-time platform shops subscription strictly for `super_admin` or `franchise_admin`.
+ * Real-time platform shops subscription strictly for `super_admin`.
  * Never silently returns dummy stores when collection is empty or access fails.
  */
 export function subscribePlatformShops(

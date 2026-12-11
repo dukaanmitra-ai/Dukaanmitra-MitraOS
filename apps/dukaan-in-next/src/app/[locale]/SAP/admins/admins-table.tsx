@@ -36,9 +36,10 @@ const formatDate = (date: any) => {
 const renderRoleBadge = (role: UserProfile['role']) => {
     switch(role) {
         case 'super_admin': return <Badge className="bg-primary text-primary-foreground hover:bg-primary/80"><Shield className="mr-1 h-3 w-3" />Super Admin</Badge>;
-        case 'franchise_admin': return <Badge variant="secondary"><Crown className="mr-1 h-3 w-3" />Franchise Admin</Badge>;
-        case 'owner': return <Badge variant="outline"><Briefcase className="mr-1 h-3 w-3" />Owner</Badge>;
-        case 'staff': return <Badge variant="outline"><UserCheck className="mr-1 h-3 w-3" />Staff</Badge>;
+        case 'finance': return <Badge variant="secondary"><Crown className="mr-1 h-3 w-3" />Finance</Badge>;
+        case 'sales_rep': return <Badge variant="secondary"><Briefcase className="mr-1 h-3 w-3" />Sales Rep</Badge>;
+        case 'delivery_lead': return <Badge variant="outline"><UserCheck className="mr-1 h-3 w-3" />Delivery Lead</Badge>;
+        case 'client': return <Badge variant="outline"><UserCheck className="mr-1 h-3 w-3" />Client</Badge>;
         default: return <Badge variant="outline">{role}</Badge>;
     }
 }
@@ -61,7 +62,7 @@ export default function AdminsTable() {
     const adminsQuery = useMemoFirebase(() => {
         return query(
             collection(firestore, "users"), 
-            where("role", "in", ["franchise_admin", "super_admin"]),
+            where("role", "in", ["finance", "super_admin"]),
             orderBy("createdAt", "desc")
         );
     }, [firestore]);

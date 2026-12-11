@@ -5,7 +5,14 @@
  * Firestore collection paths or raw database field names.
  */
 
-export type MvpRole = "owner" | "staff" | "franchise_admin" | "super_admin";
+export type CanonicalRole =
+  | "super_admin"
+  | "sales_rep"
+  | "delivery_lead"
+  | "finance"
+  | "client";
+
+export type MvpRole = CanonicalRole;
 
 export type LegacyUiRole = "merchant" | "superadmin";
 
