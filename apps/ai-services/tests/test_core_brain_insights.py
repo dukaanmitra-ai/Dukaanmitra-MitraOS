@@ -216,20 +216,29 @@ class TestCoreBrainSystem(unittest.TestCase):
         2. Voice Bookkeeping: 'Sharma ji ne 500 rupaye jama karwaye' -> records credit & reduces balance.
         3. Supplier Arbitrage: Compares shop's cost prices with Mandi rates to find savings.
         """
-        # 1. Voice Udhaar Entry
+        # 1. Voice Udhaar Entry -> creates pending proposal, does NOT mutate balance
         res1 = VoiceBookkeepingParser.parse_speech_command(self.conn, self.biz_id, "Mishra ji ne 500 rupaye udhaar li")
         self.conn.commit()
-        self.assertEqual(res1["action"], "udhaar_recorded")
+        self.assertEqual(res1["action"], "proposal_created")
+        self.assertEqual(res1["status"], "pending_approval")
+        self.assertTrue(res1["requires_approval"])
         self.assertIn("Mishra", res1["customer_name"])
         self.assertEqual(res1["amount"], 500.0)
-        self.assertEqual(res1["new_balance"], 500.0)
+        self.assertEqual(res1["current_balance"], 0.0)
+        self.assertEqual(res1["proposed_balance"], 500.0)
 
-        # 2. Voice Jama Entry (Payment Received)
+        # 2. Voice Jama Entry (Payment Received) -> creates pending proposal, does NOT mutate balance
         res2 = VoiceBookkeepingParser.parse_speech_command(self.conn, self.biz_id, "Mishra ji ne 200 rupaye jama kiye")
         self.conn.commit()
-        self.assertEqual(res2["action"], "payment_received")
+        self.assertEqual(res2["action"], "proposal_created")
+        self.assertEqual(res2["status"], "pending_approval")
+        self.assertTrue(res2["requires_approval"])
         self.assertEqual(res2["amount"], 200.0)
-        self.assertEqual(res2["new_balance"], 300.0)
+        self.assertEqual(res2["current_balance"], 0.0)
+
+        # Verify zero direct ledger writes occurred before approval
+        ledger_count = self.conn.execute("SELECT count(*) as c FROM ledger_entries WHERE business_id=?", (self.biz_id,)).fetchone()["c"]
+        self.assertEqual(ledger_count, 0)
 
         # 3. Supplier Arbitrage Test
         # Add products with cost higher than Mandi rate

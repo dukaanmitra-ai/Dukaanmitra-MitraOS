@@ -235,12 +235,19 @@ class TestOndcAndWhatsAppMunim(unittest.TestCase):
         prop_id = msg_res["proposal_id"]
         self.assertIn("250", msg_res["whatsapp_reply"])
 
-        # Merchant confirms via '1' / 'haan'
+        # Merchant owner self-confirmation via '1' is rejected; proposal remains pending
         confirm_res = WhatsAppAiBotGateway.process_incoming_whatsapp_message(
             self.conn, phone, "1"
         )
-        self.assertEqual(confirm_res["status"], "approved")
-        self.assertIn("Entry Saved", confirm_res["whatsapp_reply"])
+        self.assertEqual(confirm_res["status"], "error")
+
+        # Distinct super_admin approves the pending proposal
+        from superintelligence import ProposalEngine, AuthContext
+        admin_ctx = AuthContext(user_id="super_admin_munim", business_id=prov["business_id"], role="super_admin")
+        approve_res = ProposalEngine.approve(self.conn, prop_id, admin_ctx)
+        self.conn.commit()
+        self.assertEqual(approve_res["status"], "approved")
+        self.assertEqual(approve_res["execution_result"]["current_balance"], 250.0)
 
 
 if __name__ == "__main__":

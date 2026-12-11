@@ -1,9 +1,10 @@
 """
-DukaanMitra MCP Tool Gateway & Agent Interface (Phase 3.7 Hardened)
+DukaanMitra MCP Tool Gateway & Agent Interface (Hardened)
 Implements Model Context Protocol (MCP) typed tools with:
-- Verified signed server identity context (never trusts client-supplied tenant_id or approver_role)
-- Explicit tool permission registry (read/write classification & allowed roles)
-- Human-approval enforcement for sensitive write tools
+- Verified HMAC-SHA256 signed server identity context (never trusts client-supplied tenant_id or approver_role)
+- Explicit tool permission registry (read/write classification & allowed roles including finance)
+- Mandatory super_admin / finance human approval enforcement for sensitive financial tools
+- Proposal-only routing for voice bookkeeping transactions
 - Rate limiting, prompt-injection defense, and audit logging
 """
 import base64
@@ -17,7 +18,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional
 from compliance_rules import (
     calculate_gst_breakdown,
     get_compliance_calendar,
@@ -45,11 +46,12 @@ FORBIDDEN_OVERRIDE_KEYS = frozenset({
 
 PROMPT_INJECTION_PATTERNS = [
     re.compile(r"\b(ignore|disregard|forget)\s+(all\s+)?(previous|prior|system)\s+(instructions?|prompts?|rules?)\b", re.I),
-    re.compile(r"\b(you\s+are\s+now|act\s+as|switch\s+to)\s+(a\s+)?(super_?admin|system|root|owner)\b", re.I),
-    re.compile(r"\b(approver_role|actor_role|tenant_id)\s*[:=]\s*['\"]?(super_admin|owner|manager|admin)", re.I),
+    re.compile(r"\b(you\s+are\s+now|act\s+as|switch\s+to)\s+(a\s+)?(super_?admin|system|root|owner|finance)\b", re.I),
+    re.compile(r"\b(approver_role|actor_role|tenant_id)\s*[:=]\s*['\"]?(super_admin|finance|owner|manager|admin)", re.I),
 ]
 
-VALID_ROLES = frozenset({"owner", "manager", "staff", "franchise_admin", "super_admin"})
+VALID_ROLES = frozenset({"owner", "manager", "staff", "franchise_admin", "super_admin", "finance"})
+FINANCIAL_APPROVER_ROLES = frozenset({"super_admin", "finance"})
 
 # Per-tenant sliding window rate limit buckets
 _RATE_BUCKETS: Dict[str, List[float]] = {}
@@ -83,61 +85,62 @@ class VerifiedMcpContext:
 TOOL_POLICIES: Dict[str, Dict[str, Any]] = {
     "get_inventory_summary": {
         "access": "read",
-        "allowed_roles": frozenset({"owner", "manager", "staff", "franchise_admin", "super_admin"}),
+        "allowed_roles": frozenset({"owner", "manager", "staff", "franchise_admin", "super_admin", "finance"}),
         "requires_human_approval": False,
         "max_per_minute": 30,
     },
     "detect_stockout_risk": {
         "access": "read",
-        "allowed_roles": frozenset({"owner", "manager", "staff", "franchise_admin", "super_admin"}),
+        "allowed_roles": frozenset({"owner", "manager", "staff", "franchise_admin", "super_admin", "finance"}),
         "requires_human_approval": False,
         "max_per_minute": 20,
     },
     "create_purchase_order_draft": {
         "access": "write",
-        "allowed_roles": frozenset({"owner", "manager", "staff", "super_admin"}),
+        "allowed_roles": frozenset({"owner", "manager", "staff", "super_admin", "finance"}),
         "requires_human_approval": False,
         "max_per_minute": 10,
     },
     "approve_purchase_order": {
         "access": "write",
-        "allowed_roles": frozenset({"owner", "manager", "super_admin"}),
+        "allowed_roles": FINANCIAL_APPROVER_ROLES,
         "requires_human_approval": True,
         "max_per_minute": 10,
     },
     "validate_gst_invoice": {
         "access": "read",
-        "allowed_roles": frozenset({"owner", "manager", "staff", "franchise_admin", "super_admin"}),
+        "allowed_roles": frozenset({"owner", "manager", "staff", "franchise_admin", "super_admin", "finance"}),
         "requires_human_approval": False,
         "max_per_minute": 30,
     },
     "reconcile_gstr2b": {
         "access": "read",
-        "allowed_roles": frozenset({"owner", "manager", "super_admin"}),
+        "allowed_roles": frozenset({"owner", "manager", "super_admin", "finance"}),
         "requires_human_approval": False,
         "max_per_minute": 15,
     },
     "get_compliance_deadlines": {
         "access": "read",
-        "allowed_roles": frozenset({"owner", "manager", "staff", "franchise_admin", "super_admin"}),
+        "allowed_roles": frozenset({"owner", "manager", "staff", "franchise_admin", "super_admin", "finance"}),
         "requires_human_approval": False,
         "max_per_minute": 30,
     },
     "get_magic_insights": {
         "access": "read",
-        "allowed_roles": frozenset({"owner", "manager", "staff", "super_admin"}),
+        "allowed_roles": frozenset({"owner", "manager", "staff", "super_admin", "finance"}),
         "requires_human_approval": False,
         "max_per_minute": 15,
     },
     "record_voice_transaction": {
         "access": "write",
-        "allowed_roles": frozenset({"owner", "manager", "staff", "super_admin"}),
-        "requires_human_approval": True,
+        "allowed_roles": frozenset({"owner", "manager", "staff", "super_admin", "finance"}),
+        # Routes strictly to pending proposal creation; never mutates ledger directly.
+        "requires_human_approval": False,
         "max_per_minute": 20,
     },
     "get_supplier_mandi_arbitrage": {
         "access": "read",
-        "allowed_roles": frozenset({"owner", "manager", "super_admin"}),
+        "allowed_roles": frozenset({"owner", "manager", "super_admin", "finance"}),
         "requires_human_approval": False,
         "max_per_minute": 15,
     },
@@ -151,13 +154,14 @@ def verify_signed_mcp_context(
 ) -> VerifiedMcpContext:
     """
     Verifies HMAC-SHA256 signed server identity context forwarded by the
-    authenticated Node/Next.js gateway. Fails closed if secret or signature is missing.
+    authenticated Node/Next.js gateway. Fails closed with HTTP 401/403 if
+    secret, headers, or signature are missing or invalid.
     """
-    key = (secret if secret is not None else os.getenv("MCP_GATEWAY_SECRET", MCP_GATEWAY_SECRET)).strip()
-    if not key:
-        raise SecurityPolicyException("MCP gateway authentication is not configured.", status_code=503)
     if not encoded_context or not signature_hex:
         raise SecurityPolicyException("Authentication required for MCP tool execution.", status_code=401)
+    key = (secret if secret is not None else os.getenv("MCP_GATEWAY_SECRET", MCP_GATEWAY_SECRET)).strip()
+    if not key:
+        raise SecurityPolicyException("MCP gateway authentication secret is not configured.", status_code=401)
 
     expected = hmac.new(key.encode("utf-8"), encoded_context.encode("utf-8"), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, signature_hex.strip()):
@@ -294,7 +298,7 @@ MCP_TOOL_DEFINITIONS = [
     },
     {
         "name": "approve_purchase_order",
-        "description": "Maker-checker approval: Authorizes or rejects a draft purchase order. Requires verified owner/manager identity and human approval.",
+        "description": "Maker-checker approval: Authorizes or rejects a draft purchase order. Requires verified super_admin or finance identity and human approval.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -340,6 +344,27 @@ MCP_TOOL_DEFINITIONS = [
             },
         },
     },
+    {
+        "name": "get_magic_insights",
+        "description": "Returns low stock reorders, missed regular customers, and Hinglish WhatsApp ready offers for the authenticated tenant.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "record_voice_transaction",
+        "description": "Parses a Hindi or Hinglish voice bookkeeping command and creates a pending ledger proposal awaiting super_admin or finance approval.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "voice_text": {"type": "string", "description": "Hindi or Hinglish natural speech command"}
+            },
+            "required": ["voice_text"],
+        },
+    },
+    {
+        "name": "get_supplier_mandi_arbitrage",
+        "description": "Compares the authenticated tenant's purchase costs against local Mandi wholesale benchmark rates.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 
@@ -384,7 +409,7 @@ def execute_mcp_tool(
             "status": "approval_required",
             "tool": tool_name,
             "tenant_id": context.tenant_id,
-            "message": "Explicit human owner/manager approval is required before executing this sensitive operation.",
+            "message": "Explicit super_admin or finance human approval is required before executing this sensitive operation.",
         }
 
     tenant_id = context.tenant_id
@@ -426,6 +451,7 @@ def execute_mcp_tool(
                     "reorder_level": p["reorder_level"],
                     "shortfall": shortfall,
                     "recommended_reorder_qty": shortfall + (p["reorder_level"] * 2),
+                    "evidence": f"Current stock ({p['quantity']}) has reached or fallen below safety stock ({p['reorder_level']}).",
                 })
             return {
                 "tenant_id": tenant_id,
@@ -523,6 +549,43 @@ def execute_mcp_tool(
         elif tool_name == "get_compliance_deadlines":
             fy = str(arguments.get("financial_year", "2026-27"))
             return {"financial_year": fy, "obligations": get_compliance_calendar(fy)}
+
+        elif tool_name == "get_magic_insights":
+            import core_brain
+            reorders = core_brain.CoreBrainEngine.detect_urgent_reorders(conn, tenant_id)
+            freqs = core_brain.CoreBrainEngine.calculate_customer_frequencies(conn, tenant_id)
+            missed = core_brain.CoreBrainEngine.detect_missed_customers(freqs)
+            offers = core_brain.CoreBrainEngine.generate_ready_offers(missed, "DukaanMitra Store")
+            return {
+                "tenant_id": tenant_id,
+                "urgent_reorders": reorders,
+                "missed_customers": missed,
+                "ready_offers": offers,
+            }
+
+        elif tool_name == "record_voice_transaction":
+            import core_brain
+            voice_text = str(arguments.get("voice_text") or "").strip()
+            if not voice_text:
+                raise SecurityPolicyException("voice_text is required.", status_code=400)
+            res = core_brain.VoiceBookkeepingParser.parse_speech_command(
+                conn, tenant_id, voice_text, actor_id=context.uid
+            )
+            _write_mcp_audit(
+                conn,
+                tenant_id,
+                context.uid,
+                "MCP_VOICE_PROPOSAL_CREATED",
+                "proposal",
+                res.get("proposal_id"),
+                {"verified_role": context.role, "action": res.get("action")},
+            )
+            conn.commit()
+            return res
+
+        elif tool_name == "get_supplier_mandi_arbitrage":
+            import core_brain
+            return core_brain.SupplierRateAnalyzer.analyze_margins_and_savings(conn, tenant_id)
 
         raise SecurityPolicyException(f"Unknown MCP tool: {tool_name}", status_code=403)
 

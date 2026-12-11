@@ -151,10 +151,20 @@ class TestDukaanMitraInPlatform(unittest.TestCase):
         self.assertIsNotNone(prop)
         self.assertEqual(prop["status"], "pending_approval")
 
-        # Step B: Merchant confirms proposal via WhatsApp sending "1"
+        # Step B: Owner self-confirmation via WhatsApp is blocked (403 -> status error), proposal stays pending
         res2 = WhatsAppAiBotGateway.process_incoming_whatsapp_message(self.conn, phone, "1")
-        self.assertEqual(res2["status"], "approved")
-        self.assertIn("500", res2["whatsapp_reply"])
+        self.assertEqual(res2["status"], "error")
+        still_pending = cur.execute("SELECT status FROM proposals WHERE id=?", (res1["proposal_id"],)).fetchone()
+        self.assertEqual(still_pending["status"], "pending_approval")
+        cust_before = cur.execute("SELECT current_balance FROM customers WHERE id='cust_wa_1'").fetchone()
+        self.assertEqual(cust_before["current_balance"], 0.0)
+
+        # Step C: Distinct finance approver approves via ProposalEngine.approve
+        from superintelligence import ProposalEngine, AuthContext
+        fin_ctx = AuthContext(user_id="fin_reviewer_wa", business_id=biz_id, role="finance")
+        approve_res = ProposalEngine.approve(self.conn, res1["proposal_id"], fin_ctx)
+        self.conn.commit()
+        self.assertEqual(approve_res["status"], "approved")
 
         # Verify ledger updated atomically
         updated_prop = cur.execute("SELECT status FROM proposals WHERE id=?", (res1["proposal_id"],)).fetchone()
@@ -189,8 +199,14 @@ class TestDukaanMitraInPlatform(unittest.TestCase):
         res_prop = WhatsAppAiBotGateway.process_incoming_whatsapp_message(self.conn, phone, msg_prop)
         self.assertEqual(res_prop["status"], "proposal_created")
 
-        # Merchant cancels by replying "2"
-        res_reject = WhatsAppAiBotGateway.process_incoming_whatsapp_message(self.conn, phone, "2")
+        # Owner cannot reject via ProposalEngine.reject (403); finance reviewer can reject
+        from superintelligence import ProposalEngine, AuthContext, SecurityPolicyException
+        with self.assertRaises(SecurityPolicyException) as ctx:
+            WhatsAppAiBotGateway.process_incoming_whatsapp_message(self.conn, phone, "2")
+        self.assertEqual(ctx.exception.code, 403)
+
+        fin_ctx = AuthContext(user_id="fin_rejector_wa", business_id=biz_id, role="finance")
+        res_reject = ProposalEngine.reject(self.conn, res_prop["proposal_id"], fin_ctx, reason="Rejected by finance")
         self.assertEqual(res_reject["status"], "rejected")
 
     # 6. Nginx Configuration Integrity

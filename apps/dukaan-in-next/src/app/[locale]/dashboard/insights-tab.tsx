@@ -1,8 +1,8 @@
 
 "use client";
 
-import { collection, query, orderBy, limit, doc, deleteDoc } from "firebase/firestore";
-import { useCollection, useFirestore, useMemoFirebase } from "@/firebase";
+import { collection, query, orderBy, limit } from "firebase/firestore";
+import { useCollection, useFirestore, useMemoFirebase, useUser } from "@/firebase";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Loader2, TrendingDown, TrendingUp, AlertCircle, CheckCircle2, Lightbulb, Zap, Check, Shield, Users, Cpu } from "lucide-react";
@@ -18,6 +18,7 @@ interface InsightsTabProps {
 type InsightItem = {
   id: string;
   type?: string;
+  status?: string;
   title?: string;
   message?: string;
   createdAt?: { toDate?: () => Date };
@@ -50,6 +51,7 @@ const renderIcon = (type: string) => {
 
 export default function InsightsTab({ shopId }: InsightsTabProps) {
   const firestore = useFirestore();
+  const { user } = useUser();
   const { toast } = useToast();
   const [isPending, startTransition] = useTransition();
   const [clientError, setClientError] = useState<string | null>(null);
@@ -76,22 +78,32 @@ export default function InsightsTab({ shopId }: InsightsTabProps) {
                 return;
               }
 
+              if (!user) {
+                const errorMessage = "Authentication required. Please sign in again.";
+                setClientError(errorMessage);
+                toast({ title: "Unauthorized", description: errorMessage, variant: "destructive" });
+                return;
+              }
+
+              const idToken = await user.getIdToken();
               const response = await fetch('/api/execute-action', {
                   method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${idToken}`,
+                  },
                   body: JSON.stringify({
+                    proposalId: insight.id,
                     action: {
                       type: insight.action_type,
                       payload: { ...insight.action_payload, shopId }
                     },
-                    actor: { id: 'owner', role: 'owner', shopId }
                   })
               });
               const result: { success?: boolean; message?: string } = await response.json().catch(() => ({}));
 
               if (response.ok && result.success) {
-                  toast({ title: "Action Successful", description: "Ledger updated." });
-                  await deleteDoc(doc(firestore, "shops", shopId, "insights", insight.id));
+                  toast({ title: "Action Successful", description: result.message || "Ledger updated." });
               } else {
                   const message = result.message || "Could not process action.";
                   console.error('[CLIENT_ERROR] Failed to execute proposal action', { insightId: insight.id, status: response.status });
@@ -160,10 +172,10 @@ export default function InsightsTab({ shopId }: InsightsTabProps) {
                   {insight.message || 'No details available for this insight.'}
                 </p>
                 
-                {insight.action_label && (
+                {insight.action_label && insight.status !== 'approved' && insight.status !== 'rejected' && (
                     <div className="mt-4 pt-4 border-t border-dashed flex items-center justify-between">
                         <p className="text-[8px] font-black text-muted-foreground uppercase tracking-wider">
-                            Owner approval needed
+                            Super Admin / Finance approval needed
                         </p>
                         <Button 
                             size="sm" 

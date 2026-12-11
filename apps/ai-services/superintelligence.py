@@ -1,4 +1,4 @@
-﻿"""
+"""
 DukaanMitra Superintelligence � Shared AI Brain & Secure Business Backend
 Implements:
 1. Shared AI Brain: Intent Detection, Context Loading, Multilingual Parsing (Hindi, Hinglish, English), Guardrails.
@@ -361,13 +361,14 @@ class SharedAIBrain:
 # ==============================================================================
 
 class ProposalEngine:
+    APPROVER_ROLES = {"super_admin", "finance"}
+
     @staticmethod
     def approve(conn: sqlite3.Connection, proposal_id: str, approver_ctx: AuthContext) -> Dict[str, Any]:
-        require_role(approver_ctx, {"owner", "manager"})
+        require_role(approver_ctx, ProposalEngine.APPROVER_ROLES)
         # AI/system cannot self-approve high-risk actions
         if approver_ctx.role in ("bot", "ai", "system"):
             raise SecurityPolicyException(403, "Security Policy Violation: System or AI bot role cannot approve proposals")
-
 
         # Fetch proposal
         p = conn.execute("SELECT * FROM proposals WHERE id=?", (proposal_id,)).fetchone()
@@ -377,6 +378,10 @@ class ProposalEngine:
         # Tenant isolation
         if p["business_id"] != approver_ctx.business_id:
             raise SecurityPolicyException(403, "Access denied: Proposal belongs to another shop")
+
+        # Maker-checker separation: proposer cannot self-approve
+        if approver_ctx.user_id == p["actor_id"]:
+            raise SecurityPolicyException(403, "Security Policy Violation: Proposer cannot self-approve their own proposal")
 
         # Expiry check
         if datetime.now(timezone.utc) > parse_iso(p["expires_at"]):
@@ -416,7 +421,7 @@ class ProposalEngine:
 
     @staticmethod
     def reject(conn: sqlite3.Connection, proposal_id: str, actor_ctx: AuthContext, reason: str = "User rejected") -> Dict[str, Any]:
-        require_role(actor_ctx, {"owner", "manager"})
+        require_role(actor_ctx, ProposalEngine.APPROVER_ROLES)
 
         p = conn.execute("SELECT * FROM proposals WHERE id=?", (proposal_id,)).fetchone()
         if not p:

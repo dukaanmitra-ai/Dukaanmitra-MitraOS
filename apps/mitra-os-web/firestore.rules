@@ -117,27 +117,29 @@ service cloud.firestore {
     match /stores/{storeId} {
       allow read: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
       allow create: if isEmailVerified() && isValidStore(incoming()) && isValidId(storeId);
-      allow update: if (existing().ownerUid == request.auth.uid || isAdmin()) && 
-                    isValidStore(incoming()) && 
+      allow update: if (existing().ownerUid == request.auth.uid || isAdmin()) &&
+                    isValidStore(incoming()) &&
                     incoming().ownerUid == existing().ownerUid &&
-                    incoming().diff(existing()).affectedKeys().hasOnly(['name', 'whatsappNumber', 'totalSales', 'totalUdhaar']);
+                    incoming().diff(existing()).affectedKeys().hasOnly(['name', 'whatsappNumber']);
       allow delete: if isAdmin();
 
-      // Transactions
+      // Transactions — server-side Admin SDK only after super_admin or finance approval
       match /transactions/{transactionId} {
         allow read: if isStoreOwner(storeId) || isAdmin();
-        allow create: if isStoreOwner(storeId) && isValidTransaction(incoming()) && isValidId(transactionId);
-        allow update: if isAdmin();
-        allow delete: if isAdmin();
+        allow create, update, delete: if false;
       }
 
-      // Customers
+      // Customers — client SDKs cannot edit financial balance fields directly
       match /customers/{customerId} {
         allow read: if isStoreOwner(storeId) || isAdmin();
-        allow create: if isStoreOwner(storeId) && isValidCustomer(incoming()) && isValidId(customerId);
-        allow update: if (isStoreOwner(storeId) || isAdmin()) && 
+        allow create: if isStoreOwner(storeId) &&
                       isValidCustomer(incoming()) &&
-                      incoming().diff(existing()).affectedKeys().hasOnly(['name', 'whatsappNumber', 'balance', 'lastTransactionAt']);
+                      isValidId(customerId) &&
+                      (!('balance' in incoming()) || incoming().balance == 0) &&
+                      (!('totalUdhaar' in incoming()) || incoming().totalUdhaar == 0);
+        allow update: if (isStoreOwner(storeId) || isAdmin()) &&
+                      isValidCustomer(incoming()) &&
+                      incoming().diff(existing()).affectedKeys().hasOnly(['name', 'whatsappNumber']);
         allow delete: if isAdmin();
       }
     }

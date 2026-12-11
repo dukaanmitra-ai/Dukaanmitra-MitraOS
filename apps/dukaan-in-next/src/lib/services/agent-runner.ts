@@ -5,7 +5,6 @@ import { sendWhatsAppMessage } from './whatsapp';
 import { executeAction } from './action-engine';
 import { adminDb } from '@/lib/firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
-import { LedgerService } from '@/lib/modules/ledger/services/ledger-service';
 import { DeterministicAgent } from '@/ai/free/deterministic-agent';
 
 interface NormalizedMessage {
@@ -84,24 +83,31 @@ export async function processMessage(message: NormalizedMessage) {
 
         if (deterministicResult) {
             console.log(`[Processor] Using deterministic path for ${message.messageId}`);
-            
+
+            let actionReply: string | undefined;
             if (deterministicResult.action && deterministicResult.action.type === 'ADD_LEDGER_ENTRY') {
                 const tx = deterministicResult.action.payload.transaction;
-                await LedgerService.addEntry({ 
-                    id: 'system', 
-                    role: 'system', 
-                    shopId: shopCode 
-                }, shopCode, {
-                    customerPhone: message.from,
-                    customerName: tx.customer_name || `Customer ${message.from.slice(-4)}`,
-                    amount: tx.amount,
-                    item: tx.items,
-                    type: tx.type,
-                    source: 'whatsapp'
-                }, correlationId);
+                const actionResult = await executeAction(
+                    {
+                        type: 'ADD_LEDGER_ENTRY',
+                        payload: {
+                            shopId: shopCode,
+                            customerPhone: message.from,
+                            transaction: {
+                                customer_name: tx.customer_name || `Customer ${message.from.slice(-4)}`,
+                                amount: tx.amount,
+                                items: tx.items,
+                                type: tx.type,
+                            },
+                        },
+                    },
+                    { id: 'system', role: 'system', shopId: shopCode },
+                    correlationId
+                );
+                actionReply = actionResult.message;
             }
 
-            const reply = deterministicResult.response || "Ji Namaste 🙏 Kaam ho gaya hai. ✅";
+            const reply = actionReply || deterministicResult.response || "Ji Namaste 🙏 Aapka entry approval ke liye bhej diya gaya hai.";
             await sendWhatsAppMessage(message.from, reply);
             
             await interactionRef.update({ 

@@ -50,6 +50,18 @@ service cloud.firestore {
         getUserProfile().role == 'super_admin';
     }
 
+    function isFinance() {
+      return userDocExists() &&
+        isActiveUser(getUserProfile()) &&
+        getUserProfile().role == 'finance';
+    }
+
+    function isShopFinance(shopId) {
+      return isFinance() &&
+        getUserProfile().shopId is string &&
+        getUserProfile().shopId == shopId;
+    }
+
     function isFranchiseAdmin() {
       return userDocExists() &&
         isActiveUser(getUserProfile()) &&
@@ -264,24 +276,24 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
 
       match /customers/{customerId} {
-        allow read: if isShopMember(shopId) || isPlatformAdmin();
+        allow read: if isShopMember(shopId) || isShopFinance(shopId) || isPlatformAdmin();
         allow create: if isShopMember(shopId) && isShopOperational(shopId) && isValidCustomerCreate(shopId);
         allow update: if isShopMember(shopId) && isShopOperational(shopId) && isValidCustomerProfileUpdate();
         allow delete: if false;
       }
 
       match /ledger/{ledgerId} {
-        allow read: if isShopMember(shopId) || isPlatformAdmin();
-        allow create: if isShopMember(shopId) && isShopOperational(shopId) && isValidLedgerCreate(shopId);
+        allow read: if isShopMember(shopId) || isShopFinance(shopId) || isPlatformAdmin();
+        // Ledger entries may only be committed server-side after super_admin or finance approval.
+        allow create: if false;
         // Ledger entries are strictly append-only and immutable.
         allow update, delete: if false;
       }
 
       match /insights/{insightId} {
-        allow read: if isShopMember(shopId) || isPlatformAdmin();
+        allow read: if isShopMember(shopId) || isShopFinance(shopId) || isPlatformAdmin();
         allow create, update: if false;
-        // Only shop owners or super admins may dismiss/delete risk alerts.
-        allow delete: if isShopOwner(shopId) || isSuperAdmin();
+        allow delete: if isSuperAdmin();
       }
 
       match /{subcollection}/{docId=**} {

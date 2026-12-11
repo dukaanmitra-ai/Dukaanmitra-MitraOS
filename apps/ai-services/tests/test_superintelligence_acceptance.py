@@ -1,4 +1,4 @@
-﻿"""
+"""
 DukaanMitra Superintelligence — 15 Go/No-Go Acceptance Tests Suite
 Implements and verifies all 15 criteria from the Master Acceptance Tracker:
 - Authentication (Tests 1-3)
@@ -195,16 +195,16 @@ class TestSuperintelligenceAcceptance(unittest.TestCase):
         # Create a proposal
         prop_res = SharedAIBrain.process_command(self.conn, self.biz_a, self.user_a, "Ramesh ki 400 udhaari likho")
         prop_id = prop_res["proposal_id"]
-        auth_a = verify_token(self.conn, f"Bearer {self.token_a}")
+        auth_finance = AuthContext(user_id="fin_reviewer_a", business_id=self.biz_a, role="finance")
 
-        # First approval succeeds
-        app1 = ProposalEngine.approve(self.conn, prop_id, auth_a)
+        # First approval by distinct finance reviewer succeeds
+        app1 = ProposalEngine.approve(self.conn, prop_id, auth_finance)
         self.assertTrue(app1["success"])
         self.assertEqual(app1["status"], "approved")
 
         # Second approval on same proposal fails with 409 Conflict
         with self.assertRaises(SecurityPolicyException) as ctx:
-            ProposalEngine.approve(self.conn, prop_id, auth_a)
+            ProposalEngine.approve(self.conn, prop_id, auth_finance)
         self.assertEqual(ctx.exception.code, 409)
 
     def test_10_ledger_and_customer_balance_atomic(self):
@@ -239,9 +239,9 @@ class TestSuperintelligenceAcceptance(unittest.TestCase):
         )
         self.conn.commit()
 
-        auth_a = verify_token(self.conn, f"Bearer {self.token_a}")
+        auth_admin = AuthContext(user_id="super_admin_a", business_id=self.biz_a, role="super_admin")
         with self.assertRaises(SecurityPolicyException) as ctx:
-            ProposalEngine.approve(self.conn, prop_id, auth_a)
+            ProposalEngine.approve(self.conn, prop_id, auth_admin)
         self.assertEqual(ctx.exception.code, 400)
         self.assertIn("expired", ctx.exception.message.lower())
 

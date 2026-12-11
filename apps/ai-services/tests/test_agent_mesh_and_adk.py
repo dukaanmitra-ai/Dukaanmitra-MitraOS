@@ -26,18 +26,23 @@ class TestAgentMeshAndAdk(unittest.TestCase):
         self.assertEqual(router.classify_intent("2 packet milk bhejo ghar par"), "commerce")
 
     def test_02_sandbox_governor_security_limits(self):
-        """Verifies SandboxGovernor blocks high spending and destructive commands."""
-        # 1. Normal spending is approved
+        """Verifies SandboxGovernor requires human approval for ALL financial mutations and blocks destructive SQL."""
+        # 1. Small financial mutation still requires human approval (no auto-approval)
         approved, reason = SandboxGovernor.inspect_action("store_001", "record_udhaar", {"amount": 250.0}, max_auto_spend=1000.0)
-        self.assertTrue(approved)
-        self.assertEqual(reason, "ACTION_APPROVED")
+        self.assertFalse(approved)
+        self.assertIn("human approval", reason.lower())
 
-        # 2. Exceeding spending limit requires human approval
+        # 2. Large financial mutation also requires human approval
         approved2, reason2 = SandboxGovernor.inspect_action("store_001", "record_udhaar", {"amount": 5500.0}, max_auto_spend=1000.0)
         self.assertFalse(approved2)
-        self.assertIn("exceeds automated safety threshold", reason2)
+        self.assertIn("human approval", reason2.lower())
 
-        # 3. Destructive SQL injection is blocked
+        # 3. Non-financial safe action is approved
+        approved3, reason3 = SandboxGovernor.inspect_action("store_001", "check_stock", {})
+        self.assertTrue(approved3)
+        self.assertEqual(reason3, "ACTION_APPROVED")
+
+        # 4. Destructive SQL injection is blocked
         with self.assertRaises(GovernorAlert):
             SandboxGovernor.inspect_action("store_001", "custom_tool", {"query": "DROP TABLE customers"})
 
@@ -46,9 +51,11 @@ class TestAgentMeshAndAdk(unittest.TestCase):
         async def run_async():
             orchestrator = DukanMitraAgentMeshOrchestrator(tenant_id="store_jaipur_01")
 
-            # A. Test Munim Agent
+            # A. Test Munim Agent -> always returns APPROVAL_REQUIRED proposal (never auto-commits)
             res1 = await orchestrator.dispatch_omnichannel_command("Mishra ji ne 500 rupaye udhaar liye")
-            self.assertEqual(res1["status"], "SUCCESS")
+            self.assertEqual(res1["status"], "APPROVAL_REQUIRED")
+            self.assertTrue(res1["requires_approval"])
+            self.assertIn("proposal_id", res1)
             self.assertIn("Munim AI", res1["message"])
 
             # B. Test Inventory Agent

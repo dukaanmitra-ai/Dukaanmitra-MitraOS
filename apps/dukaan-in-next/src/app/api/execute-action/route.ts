@@ -3,6 +3,7 @@ import { executeAction } from '@/lib/services/action-engine';
 import { NextAuthError, verifyNextRequestAuth } from '@/lib/server-auth';
 
 type ExecuteActionBody = {
+  proposalId?: string;
   action?: {
     type?: string;
     payload?: {
@@ -61,6 +62,11 @@ function validateAndNormalizeBody(
   const customerName = sanitizeText(transaction?.customer_name);
   const items = sanitizeText(transaction?.items);
   const amount = transaction?.amount;
+  const proposalId = parsed.proposalId !== undefined ? sanitizeText(parsed.proposalId) : null;
+
+  if (parsed.proposalId !== undefined && !proposalId) {
+    return { valid: false, message: 'Invalid proposalId.' };
+  }
 
   if (
     !payloadShopId ||
@@ -79,6 +85,7 @@ function validateAndNormalizeBody(
   return {
     valid: true,
     data: {
+      proposalId: proposalId ?? undefined,
       action: {
         type: actionType,
         payload: {
@@ -134,8 +141,13 @@ export async function POST(request: NextRequest) {
       shopId: authCtx.shopId ?? undefined,
     };
 
-    const result = await executeAction(validated.data.action, verifiedActor);
-    return NextResponse.json(result, { status: result.success ? 200 : 400 });
+    const result = await executeAction(
+      validated.data.action,
+      verifiedActor,
+      undefined,
+      validated.data.proposalId,
+    );
+    return NextResponse.json(result, { status: result.statusCode ?? (result.success ? 200 : 400) });
   } catch (error) {
     if (error instanceof NextAuthError) {
       return NextResponse.json(

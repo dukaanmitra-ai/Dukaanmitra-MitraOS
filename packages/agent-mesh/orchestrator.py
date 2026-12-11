@@ -7,6 +7,7 @@ Coordinates specialized autonomous agents across WhatsApp, Voice, GMB, and Web c
 import sys
 import os
 import json
+import uuid
 from typing import Dict, Any, Optional
 
 # Link to local ADK primitives
@@ -32,20 +33,20 @@ class MunimAIAgent(BaseAgent):
             customer = payload.get("customer", "Grahak")
             amount = float(payload.get("amount", 0.0))
 
-            # Sandbox Governor Security Check
-            approved, reason = SandboxGovernor.inspect_action(self.tenant_id, "record_udhaar", {"amount": amount}, max_auto_spend=5000.0)
-            if not approved:
-                return {
-                    "status": "APPROVAL_REQUIRED",
-                    "requires_pin": True,
-                    "message": f"⚠️ Safety Alert: ₹{amount:g} ka udhaar automated limit se zyada hai. Merchant approval required."
-                }
-
+            # Sandbox Governor Security Check — all financial mutations require human approval
+            approved, reason = SandboxGovernor.inspect_action(
+                self.tenant_id, "record_udhaar", {"amount": amount}
+            )
+            proposal_id = f"prop_{uuid.uuid4()}"
             return {
-                "status": "SUCCESS",
+                "status": "APPROVAL_REQUIRED",
+                "requires_approval": True,
+                "requires_pin": True,
+                "proposal_id": proposal_id,
                 "customer": customer,
                 "amount": amount,
-                "message": f"✅ Munim AI: {customer} ke khaate me ₹{amount:g} udhaar safaltapoorvak darj ho gaya."
+                "reason": reason,
+                "message": f"⏳ Munim AI: {customer} ke khaate me ₹{amount:g} udhaar ka proposal ({proposal_id}) bana diya gaya hai. super_admin ya finance approval zaroori hai."
             }
 
         return {"status": "SUCCESS", "message": "Munim AI ready."}

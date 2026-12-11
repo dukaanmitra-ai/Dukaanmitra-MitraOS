@@ -1,4 +1,4 @@
-﻿"""
+"""
 DukaanMitra Superintelligence � Pre-Launch Audit, Phase 2 Verification Suite
 20 / 20 Automated Acceptance Tests with Reproducible Verification Evidence:
 - P0: Critical Security (5 Tests)
@@ -192,13 +192,13 @@ class TestPreLaunchAuditPhase2(unittest.TestCase):
         """P0.9: Only one valid approval can execute; expired or resolved proposals fail."""
         prop_res = SharedAIBrain.process_command(self.conn, self.biz_a, self.user_owner_a, "Gopal Das ki 300 udhaari likho")
         prop_id = prop_res["proposal_id"]
-        auth_owner = verify_token(self.conn, f"Bearer {self.token_owner_a}")
+        auth_admin = AuthContext(user_id="super_admin_audit", business_id=self.biz_a, role="super_admin")
 
-        app_res = ProposalEngine.approve(self.conn, prop_id, auth_owner)
+        app_res = ProposalEngine.approve(self.conn, prop_id, auth_admin)
         self.assertTrue(app_res["success"])
 
         with self.assertRaises(SecurityPolicyException) as ctx:
-            ProposalEngine.approve(self.conn, prop_id, auth_owner)
+            ProposalEngine.approve(self.conn, prop_id, auth_admin)
         self.assertEqual(ctx.exception.code, 409)
 
     def test_p0_10_ai_system_cannot_self_approve_high_risk_actions(self):
