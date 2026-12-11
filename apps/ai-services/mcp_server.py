@@ -340,6 +340,33 @@ MCP_TOOL_DEFINITIONS = [
             },
         },
     },
+    {
+        "name": "get_magic_insights",
+        "description": "The 'Magic Button' (Aaj ki AI Insights). Returns low stock reorders, missed regular customers, and Hinglish WhatsApp ready offers.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
+    {
+        "name": "record_voice_transaction",
+        "description": "Processes voice or text bookkeeping command (e.g. 'Mishra ji ne 5kg daal udhaar li' or 'Sharma ji ne 500 jama kiye') and updates digital ledger.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "voice_text": {"type": "string", "description": "Hindi or Hinglish natural speech command"}
+            },
+            "required": ["voice_text"],
+        },
+    },
+    {
+        "name": "get_supplier_mandi_arbitrage",
+        "description": "Compares shop's current purchase costs against local Mandi wholesale benchmark rates to identify margin savings.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
 ]
 
 
@@ -426,6 +453,7 @@ def execute_mcp_tool(
                     "reorder_level": p["reorder_level"],
                     "shortfall": shortfall,
                     "recommended_reorder_qty": shortfall + (p["reorder_level"] * 2),
+                    "evidence": f"Current stock ({p['quantity']}) has reached or fallen below safety stock ({p['reorder_level']}).",
                 })
             return {
                 "tenant_id": tenant_id,
@@ -523,6 +551,30 @@ def execute_mcp_tool(
         elif tool_name == "get_compliance_deadlines":
             fy = str(arguments.get("financial_year", "2026-27"))
             return {"financial_year": fy, "obligations": get_compliance_calendar(fy)}
+
+        elif tool_name == "get_magic_insights":
+            import core_brain
+            reorders = core_brain.CoreBrainEngine.detect_urgent_reorders(conn, tenant_id)
+            freqs = core_brain.CoreBrainEngine.calculate_customer_frequencies(conn, tenant_id)
+            missed = core_brain.CoreBrainEngine.detect_missed_customers(freqs)
+            offers = core_brain.CoreBrainEngine.generate_ready_offers(missed, "DukaanMitra Store")
+            return {
+                "urgent_reorders": reorders,
+                "missed_customers": missed,
+                "ready_offers": offers,
+            }
+
+        elif tool_name == "record_voice_transaction":
+            import core_brain
+            voice_text = str(arguments.get("voice_text") or "")
+            res = core_brain.VoiceBookkeepingParser.parse_speech_command(conn, tenant_id, voice_text)
+            _write_mcp_audit(conn, tenant_id, context.uid, "VOICE_TRANSACTION_RECORDED", "ledger", None, {"voice_text": voice_text})
+            conn.commit()
+            return res
+
+        elif tool_name == "get_supplier_mandi_arbitrage":
+            import core_brain
+            return core_brain.SupplierRateAnalyzer.analyze_margins_and_savings(conn, tenant_id)
 
         raise SecurityPolicyException(f"Unknown MCP tool: {tool_name}", status_code=403)
 
