@@ -1,3 +1,18 @@
+<!-- DEPRECATION NOTICE -->
+> [!WARNING]
+> **This repository is deprecated and scheduled to be archived as read-only.**
+>
+> All active development (including security hardening from commit `2622beb`) has been consolidated into the canonical monorepo: **[`dukaanmitra-ai/Dukaanmitra-Platform`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform)**.
+>
+> - **Mitra-OS Web Console:** [`apps/mitra-os-web/`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/mitra-os-web)
+> - **Core Engine & Auth Middleware:** [`apps/core-engine/`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/core-engine)
+> - **AI Services & MCP Server:** [`apps/ai-services/`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/ai-services)
+> - **Consolidation Blueprint:** [`docs/UNIFIED_MONOREPO_CONSOLIDATION.md`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/blob/main/docs/UNIFIED_MONOREPO_CONSOLIDATION.md)
+>
+> Please open all new issues, pull requests, and security fixes in [`dukaanmitra-ai/Dukaanmitra-Platform`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform).
+
+---
+
 # 🪔 Mitra System
 
 > **Business ko AI se jodte hain.** Website se dukaan tak. WhatsApp se machine tak.
