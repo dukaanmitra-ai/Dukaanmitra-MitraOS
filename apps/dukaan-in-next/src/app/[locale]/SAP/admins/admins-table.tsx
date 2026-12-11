@@ -149,7 +149,7 @@ export default function AdminsTable() {
                                         {isTargetProtected ? (
                                             <DropdownMenuItem disabled>Role cannot be changed</DropdownMenuItem>
                                         ) : (
-                                            <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'owner')} disabled={isPending}><UserX className="mr-2 h-4 w-4" /> Demote to Owner</DropdownMenuItem>
+                                            <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'client')} disabled={isPending}><UserX className="mr-2 h-4 w-4" /> Demote to Client</DropdownMenuItem>
                                         )}
                                         <DropdownMenuSeparator />
                                         <DropdownMenuLabel>Change Status</DropdownMenuLabel>
@@ -239,7 +239,7 @@ export default function AdminsTable() {
                                             {isTargetProtected ? (
                                                 <DropdownMenuItem disabled>Role cannot be changed</DropdownMenuItem>
                                             ) : (
-                                                <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'owner')} disabled={isPending}><UserX className="mr-2 h-4 w-4" /> Demote to Owner</DropdownMenuItem>
+                                                <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'client')} disabled={isPending}><UserX className="mr-2 h-4 w-4" /> Demote to Client</DropdownMenuItem>
                                             )}
                                             <DropdownMenuSeparator />
                                             <DropdownMenuLabel>Change Status</DropdownMenuLabel>

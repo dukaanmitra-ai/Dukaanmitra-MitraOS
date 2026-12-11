@@ -1,4 +1,4 @@
-﻿"""
+"""
 DukaanMitra Superintelligence � Pre-Launch Audit, Phase 2 Verification Suite
 20 / 20 Automated Acceptance Tests with Reproducible Verification Evidence:
 - P0: Critical Security (5 Tests)
@@ -43,9 +43,9 @@ class TestPreLaunchAuditPhase2(unittest.TestCase):
         self.conn.execute("INSERT INTO businesses VALUES(?,?,?,?,?)", (self.biz_b, "Audit Retailer B", "pharmacy", "INR", now_ts))
 
         # Users
-        self.conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (self.user_owner_a, self.biz_a, "Owner Sharma", "owner", now_ts))
-        self.conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (self.user_staff_a, self.biz_a, "Staff Suresh", "staff", now_ts))
-        self.conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (self.user_ai_bot, self.biz_a, "AI Agent", "viewer", now_ts))
+        self.conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (self.user_owner_a, self.biz_a, "Owner Sharma", "client", now_ts))
+        self.conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (self.user_staff_a, self.biz_a, "Staff Suresh", "client", now_ts))
+        self.conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (self.user_ai_bot, self.biz_a, "AI Agent", "client", now_ts))
 
         # Tokens
         exp_future = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()

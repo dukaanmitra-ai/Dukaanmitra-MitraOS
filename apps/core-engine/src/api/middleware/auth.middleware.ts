@@ -211,10 +211,10 @@ export function requireProductStoreAccess(
         return;
       }
 
-      if (options.requireOwner && ctx.role !== 'owner') {
+      if (options.requireOwner && ctx.role !== 'client') {
         res.status(403).json({
           success: false,
-          error: 'Forbidden: shop owner role is required.',
+          error: 'Forbidden: shop owner (client) role is required.',
         });
         return;
       }
