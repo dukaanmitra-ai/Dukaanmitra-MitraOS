@@ -48,6 +48,7 @@ jobs:
         run: |
           cd apps/ai-services
           pip install -r requirements.txt
+          pip install pytest httpx
 
       - name: Build Core Engine
         run: |
