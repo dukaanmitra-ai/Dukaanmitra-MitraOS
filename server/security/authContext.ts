@@ -1,8 +1,9 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import type { DecodedIdToken } from "firebase-admin/auth";
-import type { MvpRole } from "../../services/adapters/types";
+import type { CanonicalRole, MvpRole } from "../../services/adapters/types";
 import { getFirebaseAdmin, ServerSecurityError } from "./firebaseAdmin";
 import { recordSecurityAudit, sendSafeError, type AuditSink } from "./guards";
+import { resolveCanonicalRole } from "./rbacContract";
 
 export interface AuthoritativeUserDoc {
   uid?: string;
@@ -22,6 +23,7 @@ export interface ServerAuthContext {
   readonly uid: string;
   readonly email: string;
   readonly role: MvpRole;
+  readonly canonicalRole: CanonicalRole;
   readonly status: "active" | "pending" | "suspended";
   readonly shopId: string | null;
   readonly authTimeMs: number;
@@ -41,13 +43,6 @@ export interface AuthVerificationDeps {
   nowMs?: () => number;
 }
 
-const ALLOWED_ROLES = new Set<MvpRole>([
-  "owner",
-  "staff",
-  "franchise_admin",
-  "super_admin",
-]);
-
 function normalizeTimestampMs(value: unknown): number | null {
   if (value === null || value === undefined) return null;
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -65,9 +60,13 @@ function normalizeTimestampMs(value: unknown): number | null {
   return null;
 }
 
-function normalizeRole(raw: unknown): MvpRole {
-  if (typeof raw === "string" && ALLOWED_ROLES.has(raw as MvpRole)) {
-    return raw as MvpRole;
+function normalizeRole(raw: unknown): { role: MvpRole; canonicalRole: CanonicalRole } {
+  const canonicalRole = resolveCanonicalRole(raw);
+  if (typeof raw === "string" && canonicalRole !== null) {
+    return {
+      role: raw.trim().toLowerCase() as MvpRole,
+      canonicalRole,
+    };
   }
   throw new ServerSecurityError(
     403,
@@ -192,6 +191,7 @@ export async function verifyBearerAuthContext(
         uid: decoded.uid,
         email: typeof decoded.email === "string" ? decoded.email : "",
         role: "owner" as MvpRole,
+        canonicalRole: "finance" as CanonicalRole,
         status: "active" as const,
         shopId: null,
         authTimeMs,
@@ -206,7 +206,7 @@ export async function verifyBearerAuthContext(
     );
   }
 
-  const role = normalizeRole(profile.role);
+  const { role, canonicalRole } = normalizeRole(profile.role);
   const status = normalizeStatus(profile.status);
   const sessionRevokedAtMs = normalizeTimestampMs(profile.sessionRevokedAt);
 
@@ -270,6 +270,7 @@ export async function verifyBearerAuthContext(
           ? decoded.email
           : "",
     role,
+    canonicalRole,
     status,
     shopId,
     authTimeMs,

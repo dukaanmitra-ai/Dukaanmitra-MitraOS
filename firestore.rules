@@ -42,10 +42,19 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    function canonicalRole(role) {
+      return role in ['super_admin', 'admin', 'superadmin', 'developer'] ? 'super_admin'
+        : role in ['finance', 'owner', 'manager', 'franchise_admin'] ? 'finance'
+        : role in ['delivery_lead', 'operations', 'operator'] ? 'delivery_lead'
+        : role in ['sales_rep', 'staff', 'support'] ? 'sales_rep'
+        : role in ['client', 'customer', 'merchant'] ? 'client'
+        : '';
+    }
+
     function isSuperAdmin() {
       return userDocExists() &&
         isActiveUser(getUserProfile()) &&
-        getUserProfile().role == 'super_admin';
+        canonicalRole(getUserProfile().role) == 'super_admin';
     }
 
     function isFranchiseAdmin() {
@@ -63,7 +72,7 @@ service cloud.firestore {
         isActiveUser(getUserProfile()) &&
         getUserProfile().shopId is string &&
         getUserProfile().shopId == shopId &&
-        (getUserProfile().role == 'owner' || getUserProfile().role == 'staff');
+        canonicalRole(getUserProfile().role) in ['finance', 'delivery_lead', 'sales_rep'];
     }
 
     function isShopOwner(shopId) {
@@ -71,7 +80,7 @@ service cloud.firestore {
         isActiveUser(getUserProfile()) &&
         getUserProfile().shopId is string &&
         getUserProfile().shopId == shopId &&
-        getUserProfile().role == 'owner' &&
+        canonicalRole(getUserProfile().role) == 'finance' &&
         exists(/databases/$(database)/documents/shops/$(shopId)) &&
         get(/databases/$(database)/documents/shops/$(shopId)).data.owner_id == request.auth.uid;
     }

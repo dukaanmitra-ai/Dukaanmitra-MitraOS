@@ -195,16 +195,37 @@ export default function App() {
       </div>
     );
 
-    // Support both Firebase authenticated session and Instant Demo session
-    const demoAuthStr = typeof window !== 'undefined' ? localStorage.getItem("dm_demo_auth") : null;
-    const demoAuth = demoAuthStr ? JSON.parse(demoAuthStr) : null;
-    const isAuthed = !!user || !!(demoAuth && demoAuth.authenticated);
-    const activeRole = role?.role || demoAuth?.role;
+    // Support Firebase authenticated session and merchant-only demo session.
+    // Never trust localStorage dm_demo_auth for adminOnly routes or superadmin elevation.
+    let validMerchantDemo = false;
+    if (!user && typeof window !== 'undefined') {
+      const demoAuthStr = localStorage.getItem("dm_demo_auth");
+      if (demoAuthStr) {
+        try {
+          const parsed = JSON.parse(demoAuthStr);
+          if (
+            parsed &&
+            parsed.authenticated === true &&
+            parsed.role === "merchant" &&
+            parsed.storeId === "sharma-kirana-demo"
+          ) {
+            validMerchantDemo = true;
+          } else {
+            localStorage.removeItem("dm_demo_auth");
+          }
+        } catch {
+          localStorage.removeItem("dm_demo_auth");
+        }
+      }
+    }
+
+    const isAuthed = Boolean(user) || validMerchantDemo;
+    const isVerifiedSuperAdmin = Boolean(user) && role?.role === 'superadmin';
 
     if (!isAuthed) {
       return <Navigate to="/login" replace />;
     }
-    if (adminOnly && activeRole !== 'superadmin') {
+    if (adminOnly && !isVerifiedSuperAdmin) {
       return <Navigate to="/dashboard" replace />;
     }
     return <>{children}</>;

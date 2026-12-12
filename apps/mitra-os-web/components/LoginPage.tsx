@@ -21,7 +21,7 @@ import { auth } from "../firebase";
 import { signInWithPopup, GoogleAuthProvider, signInWithEmailAndPassword } from "firebase/auth";
 
 interface LoginPageProps {
-  onLoginSuccess?: (role: "merchant" | "superadmin", storeId?: string) => void;
+  onLoginSuccess?: (role: "merchant", storeId?: string) => void;
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
@@ -32,27 +32,23 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const handleInstantDemoLogin = (roleType: "merchant" | "superadmin") => {
+  const handleInstantDemoLogin = () => {
     localStorage.setItem("dm_demo_auth", JSON.stringify({
       authenticated: true,
-      role: roleType,
+      role: "merchant",
       storeId: "sharma-kirana-demo",
       user: {
-        displayName: roleType === "merchant" ? "Sharma Ji (Kirana Store)" : "DukaanMitra Lead Engineer",
-        email: roleType === "merchant" ? "sharma.kirana@dukaanmitra.in" : "admin@dukaanmitra.in",
-        uid: roleType === "merchant" ? "usr_demo_merchant_1" : "usr_demo_admin_1"
+        displayName: "Sharma Ji (Kirana Store)",
+        email: "sharma.kirana@dukaanmitra.in",
+        uid: "usr_demo_merchant_1"
       }
     }));
 
     if (onLoginSuccess) {
-      onLoginSuccess(roleType, "sharma-kirana-demo");
+      onLoginSuccess("merchant", "sharma-kirana-demo");
     }
 
-    if (roleType === "superadmin") {
-      navigate("/bible");
-    } else {
-      navigate("/dashboard");
-    }
+    navigate("/dashboard");
   };
 
   const handleGoogleLogin = async () => {
@@ -130,20 +126,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
 
           <div className="space-y-2.5 pt-1">
             <button
-              onClick={() => handleInstantDemoLogin("merchant")}
+              onClick={handleInstantDemoLogin}
               className="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30 hover:scale-[1.02] transition-all"
             >
               <Store className="w-4 h-4" />
               <span>Launch Demo Merchant Dashboard</span>
               <ArrowRight className="w-4 h-4" />
-            </button>
-
-            <button
-              onClick={() => handleInstantDemoLogin("superadmin")}
-              className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 border border-slate-700 transition-all"
-            >
-              <Crown className="w-4 h-4 text-amber-400" />
-              <span>SuperAdmin & Engineering Bible</span>
             </button>
           </div>
         </div>

@@ -51,6 +51,7 @@ jobs:
       - name: Run Unified Test Matrix (TypeScript & Python)
         run: |
           npm test
+          cd apps/ai-services && python -m pytest tests/ -v
 
       - name: Validate Deployment Configurations
         run: |

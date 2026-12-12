@@ -96,7 +96,10 @@ export const AI_TOOL_REGISTRY: Readonly<Record<string, RegisteredAiTool>> = Obje
   get_inventory_summary: {
     name: "get_inventory_summary",
     access: "read",
-    allowedRoles: new Set<MvpRole>(["owner", "staff", "franchise_admin", "super_admin"]),
+    allowedRoles: new Set<MvpRole>([
+      "super_admin", "finance", "delivery_lead", "sales_rep",
+      "owner", "manager", "staff", "franchise_admin", "operations", "support", "developer", "admin",
+    ]),
     requiresHumanApproval: false,
     maxCallsPerMinute: 30,
     schema: z.object({ low_stock_only: z.boolean().optional().default(false) }).strict(),
@@ -104,7 +107,10 @@ export const AI_TOOL_REGISTRY: Readonly<Record<string, RegisteredAiTool>> = Obje
   detect_stockout_risk: {
     name: "detect_stockout_risk",
     access: "read",
-    allowedRoles: new Set<MvpRole>(["owner", "staff", "franchise_admin", "super_admin"]),
+    allowedRoles: new Set<MvpRole>([
+      "super_admin", "finance", "delivery_lead", "sales_rep",
+      "owner", "manager", "staff", "franchise_admin", "operations", "support", "developer", "admin",
+    ]),
     requiresHumanApproval: false,
     maxCallsPerMinute: 20,
     schema: z.object({}).strict(),
@@ -112,7 +118,10 @@ export const AI_TOOL_REGISTRY: Readonly<Record<string, RegisteredAiTool>> = Obje
   get_compliance_deadlines: {
     name: "get_compliance_deadlines",
     access: "read",
-    allowedRoles: new Set<MvpRole>(["owner", "staff", "franchise_admin", "super_admin"]),
+    allowedRoles: new Set<MvpRole>([
+      "super_admin", "finance", "delivery_lead", "sales_rep", "client",
+      "owner", "manager", "staff", "franchise_admin", "operations", "support", "developer", "admin", "customer",
+    ]),
     requiresHumanApproval: false,
     maxCallsPerMinute: 30,
     schema: z.object({ financial_year: z.string().regex(/^\d{4}-\d{2}$/).default("2026-27") }).strict(),
@@ -120,7 +129,10 @@ export const AI_TOOL_REGISTRY: Readonly<Record<string, RegisteredAiTool>> = Obje
   create_purchase_order_draft: {
     name: "create_purchase_order_draft",
     access: "write",
-    allowedRoles: new Set<MvpRole>(["owner", "staff", "super_admin"]),
+    allowedRoles: new Set<MvpRole>([
+      "super_admin", "finance", "delivery_lead", "sales_rep",
+      "owner", "manager", "staff", "operations", "support", "developer", "admin",
+    ]),
     requiresHumanApproval: false,
     maxCallsPerMinute: 10,
     schema: z
@@ -145,7 +157,9 @@ export const AI_TOOL_REGISTRY: Readonly<Record<string, RegisteredAiTool>> = Obje
   approve_purchase_order: {
     name: "approve_purchase_order",
     access: "write",
-    allowedRoles: new Set<MvpRole>(["owner", "super_admin"]),
+    allowedRoles: new Set<MvpRole>([
+      "super_admin", "finance", "owner", "manager", "developer", "admin",
+    ]),
     requiresHumanApproval: true,
     maxCallsPerMinute: 10,
     schema: z
@@ -158,7 +172,10 @@ export const AI_TOOL_REGISTRY: Readonly<Record<string, RegisteredAiTool>> = Obje
   add_ledger_entry_proposal: {
     name: "add_ledger_entry_proposal",
     access: "write",
-    allowedRoles: new Set<MvpRole>(["owner", "staff", "super_admin"]),
+    allowedRoles: new Set<MvpRole>([
+      "super_admin", "finance", "delivery_lead", "sales_rep",
+      "owner", "manager", "staff", "operations", "support", "developer", "admin",
+    ]),
     requiresHumanApproval: true,
     maxCallsPerMinute: 20,
     schema: z

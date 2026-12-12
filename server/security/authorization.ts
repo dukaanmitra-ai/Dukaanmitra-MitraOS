@@ -1,8 +1,9 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
-import type { MvpRole } from "../../services/adapters/types";
+import type { CanonicalRole, MvpRole } from "../../services/adapters/types";
 import type { AuthenticatedRequest, ServerAuthContext } from "./authContext";
 import { ServerSecurityError } from "./firebaseAdmin";
 import { sendSafeError } from "./guards";
+import { RBAC_CONTRACT, resolveCanonicalRole } from "./rbacContract";
 
 export type PlatformPermission =
   | "shop:read"
@@ -21,30 +22,38 @@ export type PlatformPermission =
   | "admin:metrics"
   | "admin:shops";
 
-const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPermission>>> = {
-  staff: new Set<PlatformPermission>([
-    "shop:read",
-    "ledger:read",
-    "ledger:write",
-    "customer:read",
-    "customer:write",
-    "insights:read",
-    "ai:invoke",
-  ]),
-  owner: new Set<PlatformPermission>([
-    "shop:read",
-    "shop:update",
-    "ledger:read",
-    "ledger:write",
-    "customer:read",
-    "customer:write",
-    "insights:read",
-    "insights:delete",
-    "ai:invoke",
-    "ai:approve_action",
-    "whatsapp:send",
-    "billing:manage",
-  ]),
+function buildCanonicalRolePermissions(): Readonly<
+  Record<CanonicalRole, ReadonlySet<PlatformPermission>>
+> {
+  const expressMatrix = RBAC_CONTRACT.services.mitraOsExpress;
+  return Object.freeze({
+    super_admin: new Set<PlatformPermission>(
+      expressMatrix.super_admin as PlatformPermission[],
+    ),
+    finance: new Set<PlatformPermission>(
+      expressMatrix.finance as PlatformPermission[],
+    ),
+    delivery_lead: new Set<PlatformPermission>(
+      expressMatrix.delivery_lead as PlatformPermission[],
+    ),
+    sales_rep: new Set<PlatformPermission>(
+      expressMatrix.sales_rep as PlatformPermission[],
+    ),
+    client: new Set<PlatformPermission>(
+      expressMatrix.client as PlatformPermission[],
+    ),
+  });
+}
+
+export const CANONICAL_ROLE_PERMISSIONS = buildCanonicalRolePermissions();
+
+/**
+ * Legacy-compatible permission overrides for franchise_admin (read-only platform admin)
+ * during the migration window; all other roles resolve directly from the canonical contract.
+ */
+const LEGACY_PERMISSION_OVERRIDES: Partial<
+  Record<MvpRole, ReadonlySet<PlatformPermission>>
+> = {
   franchise_admin: new Set<PlatformPermission>([
     "shop:read",
     "ledger:read",
@@ -53,24 +62,19 @@ const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPermission>
     "admin:metrics",
     "admin:shops",
   ]),
-  super_admin: new Set<PlatformPermission>([
-    "shop:read",
-    "shop:update",
-    "shop:delete",
-    "ledger:read",
-    "ledger:write",
-    "customer:read",
-    "customer:write",
-    "insights:read",
-    "insights:delete",
-    "ai:invoke",
-    "ai:approve_action",
-    "whatsapp:send",
-    "billing:manage",
-    "admin:metrics",
-    "admin:shops",
-  ]),
 };
+
+export function getRolePermissions(role: MvpRole): ReadonlySet<PlatformPermission> {
+  const override = LEGACY_PERMISSION_OVERRIDES[role];
+  if (override) {
+    return override;
+  }
+  const canonical = resolveCanonicalRole(role);
+  if (!canonical) {
+    return new Set<PlatformPermission>();
+  }
+  return CANONICAL_ROLE_PERMISSIONS[canonical];
+}
 
 export function requireAuthenticatedUser(
   ctx: ServerAuthContext | undefined | null,
@@ -121,8 +125,9 @@ export function requirePlatformAdmin(
   options: { superAdminOnly?: boolean } = {},
 ): ServerAuthContext {
   const active = requireActiveUser(ctx);
+  const canonical = active.canonicalRole ?? resolveCanonicalRole(active.role);
   if (options.superAdminOnly) {
-    if (active.role !== "super_admin") {
+    if (canonical !== "super_admin") {
       throw new ServerSecurityError(
         403,
         "FORBIDDEN",
@@ -132,7 +137,7 @@ export function requirePlatformAdmin(
     return active;
   }
 
-  if (active.role !== "super_admin" && active.role !== "franchise_admin") {
+  if (canonical !== "super_admin" && active.role !== "franchise_admin") {
     throw new ServerSecurityError(
       403,
       "FORBIDDEN",
@@ -157,7 +162,8 @@ export function requireShopMembership(
     );
   }
 
-  if (active.role === "super_admin") {
+  const canonical = active.canonicalRole ?? resolveCanonicalRole(active.role);
+  if (canonical === "super_admin") {
     return active;
   }
 
@@ -182,10 +188,11 @@ export function requireShopOwner(
   shopOwnerUid?: string | null,
 ): ServerAuthContext {
   const member = requireShopMembership(ctx, targetShopId);
-  if (member.role === "super_admin") {
+  const canonical = member.canonicalRole ?? resolveCanonicalRole(member.role);
+  if (canonical === "super_admin") {
     return member;
   }
-  if (member.role !== "owner") {
+  if (member.role !== "owner" && canonical !== "finance") {
     throw new ServerSecurityError(
       403,
       "OWNER_ROLE_REQUIRED",
@@ -208,7 +215,7 @@ export function requirePermission(
   targetShopId?: string | null,
 ): ServerAuthContext {
   const active = requireActiveUser(ctx);
-  const allowed = ROLE_PERMISSIONS[active.role];
+  const allowed = getRolePermissions(active.role);
   if (!allowed || !allowed.has(permission)) {
     throw new ServerSecurityError(
       403,

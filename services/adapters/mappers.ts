@@ -21,10 +21,23 @@ import {
 } from "./types";
 
 const VALID_ROLES = new Set<MvpRole>([
+  "super_admin",
+  "sales_rep",
+  "delivery_lead",
+  "finance",
+  "client",
   "owner",
+  "manager",
   "staff",
   "franchise_admin",
-  "super_admin",
+  "operations",
+  "operator",
+  "support",
+  "developer",
+  "admin",
+  "superadmin",
+  "customer",
+  "merchant",
 ]);
 
 const VALID_USER_STATUSES = new Set<UserAccountStatus>([

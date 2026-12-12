@@ -29,16 +29,21 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Install Core Engine dependencies
-        run: npm --prefix apps/core-engine ci
+      - name: Install Core Engine & Root Dependencies
+        run: |
+          npm ci
+          npm --prefix apps/core-engine ci
 
       - name: Install Python dependencies
         run: |
           cd apps/ai-services
-          pip install -r requirements.txt pytest httpx
+          pip install -r requirements.txt
 
       - name: Build Core Engine
         run: npm --prefix apps/core-engine run build
+
+      - name: Run TypeScript Vitest RBAC Suite
+        run: npm test
 
       - name: Run Python tests
         run: |

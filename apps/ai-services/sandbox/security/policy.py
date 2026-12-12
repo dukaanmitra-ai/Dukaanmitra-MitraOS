@@ -3,9 +3,18 @@ DukaanMitra AI Engineering Sandbox - Security Policy & Human Approval Gate
 Enforces Deny-by-Default authorization, sensitive keyword guards, and immutable audit logs.
 """
 
+import json
+from pathlib import Path
 from typing import Dict, Any, FrozenSet, List, Optional, Tuple
 from ..schemas import PolicyEvaluationResult
 from ..config import config
+
+_CONTRACT_PATH = Path(__file__).resolve().parents[4] / "contracts" / "rbac-contract.v1.json"
+with _CONTRACT_PATH.open("r", encoding="utf-8") as _contract_file:
+    RBAC_CONTRACT: Dict[str, Any] = json.load(_contract_file)
+
+CANONICAL_ROLES: FrozenSet[str] = frozenset(RBAC_CONTRACT["canonicalRoles"])
+LEGACY_ROLE_MIGRATION_MAP: Dict[str, str] = dict(RBAC_CONTRACT["legacyRoleMigrationMap"])
 
 SENSITIVE_KEYWORDS = [
     "pay", "transfer", "refund", "payout",
@@ -31,27 +40,47 @@ ALL_SANDBOX_AGENTS: FrozenSet[str] = frozenset({
     "credit_recovery",
 })
 
-# Deny-by-default role allowlist covering 5-tier RBAC roles and legacy roles
-ROLE_AGENT_ALLOWLIST: Dict[str, FrozenSet[str]] = {
-    # 5-tier RBAC roles
-    "super_admin": ALL_SANDBOX_AGENTS,
-    "finance": ALL_SANDBOX_AGENTS,
-    "operations": frozenset({"inventory", "procurement", "pricing", "marketing", "shopping"}),
-    "support": frozenset({"inventory", "marketing", "shopping"}),
-    "developer": ALL_SANDBOX_AGENTS,
-    # Legacy roles
-    "owner": ALL_SANDBOX_AGENTS,
-    "manager": ALL_SANDBOX_AGENTS,
-    "franchise_admin": ALL_SANDBOX_AGENTS,
-    "staff": frozenset({"inventory", "marketing", "shopping"}),
-    "operator": ALL_SANDBOX_AGENTS,
+# Canonical 5-tier RBAC agent allowlist loaded from contracts/rbac-contract.v1.json
+_CANONICAL_AGENT_ALLOWLIST: Dict[str, FrozenSet[str]] = {
+    role_name: frozenset(agents)
+    for role_name, agents in RBAC_CONTRACT["services"]["mitraOsSandbox"]["agents"].items()
 }
 
-APPROVER_ROLES: FrozenSet[str] = frozenset({
-    "super_admin",
-    "finance",
-    "owner",
-})
+# Expose resolved allowlist for canonical 5-tier roles and explicit legacy migration roles
+ROLE_AGENT_ALLOWLIST: Dict[str, FrozenSet[str]] = {
+    **_CANONICAL_AGENT_ALLOWLIST,
+    **{
+        legacy_role: _CANONICAL_AGENT_ALLOWLIST[canonical_role]
+        for legacy_role, canonical_role in LEGACY_ROLE_MIGRATION_MAP.items()
+        if canonical_role in _CANONICAL_AGENT_ALLOWLIST
+    },
+}
+
+_CANONICAL_APPROVER_ROLES: FrozenSet[str] = frozenset(
+    RBAC_CONTRACT["services"]["mitraOsSandbox"]["approverRoles"]
+)
+
+APPROVER_ROLES: FrozenSet[str] = frozenset(
+    set(_CANONICAL_APPROVER_ROLES)
+    | {
+        legacy_role
+        for legacy_role, canonical_role in LEGACY_ROLE_MIGRATION_MAP.items()
+        if canonical_role in _CANONICAL_APPROVER_ROLES
+    }
+)
+
+
+def resolve_canonical_role(role: Optional[str]) -> Optional[str]:
+    """Resolves a canonical or legacy role name to one of the five canonical tiers, or None."""
+    normalized = (role or "").strip().lower()
+    if not normalized:
+        return None
+    if normalized in CANONICAL_ROLES:
+        return normalized
+    mapped = LEGACY_ROLE_MIGRATION_MAP.get(normalized)
+    if mapped in CANONICAL_ROLES:
+        return mapped
+    return None
 
 def evaluate_request(agent: str, question: str, role: str = "operator") -> PolicyEvaluationResult:
     """
