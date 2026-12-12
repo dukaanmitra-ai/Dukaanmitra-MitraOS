@@ -65,9 +65,28 @@ export default function EditBusinessForm({ shop, onFinished }: EditBusinessFormP
     startTransition(async () => {
       try {
         await updateBusinessDetails(firestore, { id: currentUser.uid, role: actorRole }, shop.id, values);
+
+        let reconciled = false;
+        if (typeof currentUser.getIdToken === 'function') {
+          try {
+            const idToken = await currentUser.getIdToken();
+            const reconcileRes = await fetch('/api/admin/reconcile-metrics', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${idToken}`,
+              },
+            });
+            reconciled = reconcileRes.ok;
+          } catch (reconcileError) {
+            console.warn('Metrics reconciliation call failed after manual business update:', reconcileError);
+          }
+        }
+
         toast({
           title: 'Business Updated',
-          description: `${shop.name} has been successfully updated.`,
+          description: reconciled
+            ? `${shop.name} has been updated and global MRR metrics reconciled.`
+            : `${shop.name} has been updated. Global MRR metrics will sync on the next reconciliation run.`,
         });
         onFinished();
       } catch (error: any) {

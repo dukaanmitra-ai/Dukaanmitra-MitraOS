@@ -34,6 +34,14 @@ export default function RevenuePage() {
     );
   }
 
+  const formatTimestamp = (value: any): string | null => {
+    if (!value) return null;
+    const date = typeof value?.toDate === 'function' ? value.toDate() : new Date(value);
+    if (Number.isNaN(date.getTime())) return null;
+    return date.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+  };
+
+  const lastReconciledLabel = formatTimestamp(metrics.lastReconciledAt ?? metrics.updatedAt);
   const totalShopsSafe = metrics.totalShops > 0 ? metrics.totalShops : 1;
   const arr = metrics.arr ?? (metrics.mrr ?? 0) * 12;
   const arpu =
@@ -53,7 +61,7 @@ export default function RevenuePage() {
     },
     {
       title: "Active Subscriptions",
-      value: metrics.activeSubscriptions,
+      value: metrics.activeSubscriptions ?? 0,
       description: `Paying businesses · ARPU ₹${arpu.toLocaleString('en-IN')}/mo`,
       icon: <CreditCard className="text-primary" />,
       trend: "up"
@@ -67,7 +75,7 @@ export default function RevenuePage() {
     },
     {
       title: "Total Shops",
-      value: metrics.totalShops,
+      value: metrics.totalShops ?? 0,
       description: "Total registered businesses (Active + Trial + Cancelled).",
       icon: <Users className="text-muted-foreground" />,
       trend: "up"
@@ -79,7 +87,10 @@ export default function RevenuePage() {
       <div className="flex justify-between items-end">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Revenue Dashboard</h1>
-          <p className="text-muted-foreground">Platform-wide financial health and subscription metrics.</p>
+          <p className="text-muted-foreground">
+            Platform-wide financial health and subscription metrics.
+            {lastReconciledLabel ? ` Last reconciled: ${lastReconciledLabel}` : ''}
+          </p>
         </div>
         <Badge variant="outline" className="font-mono">Schema v{metrics.version}</Badge>
       </div>

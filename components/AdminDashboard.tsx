@@ -133,6 +133,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [merchants, setMerchants] = useState<MerchantMrrRecord[]>([]);
   const [summary, setSummary] = useState<MrrSummary | null>(null);
   const [legacyMetrics, setLegacyMetrics] = useState<GlobalAdminMetrics | null>(null);
+  const [usedApiBackend, setUsedApiBackend] = useState(false);
+  const [legacyMetricsLoaded, setLegacyMetricsLoaded] = useState(false);
   const [trends, setTrends] = useState<MrrTrendPoint[]>([]);
   const [mrrGrowthPct, setMrrGrowthPct] = useState<number>(0);
   const [trendMonths, setTrendMonths] = useState<3 | 6 | 12>(6);
@@ -176,6 +178,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setError(null);
     setNotice(null);
     setLoading(true);
+    setUsedApiBackend(false);
+    setLegacyMetricsLoaded(false);
 
     try {
       if (!session) {
@@ -213,6 +217,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       .then((apiLoaded) => {
         if (!active) return;
         if (apiLoaded) {
+          setUsedApiBackend(true);
           setLoading(false);
           return;
         }
@@ -220,10 +225,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         // Graceful Firestore fallback when MRR API backend is not configured/reachable
         getGlobalMetrics(session)
           .then((res) => {
-            if (active) setLegacyMetrics(res);
+            if (active) {
+              setLegacyMetrics(res);
+              setLegacyMetricsLoaded(true);
+            }
           })
           .catch((err) => {
             if (active) {
+              setLegacyMetrics(null);
+              setLegacyMetricsLoaded(true);
               console.warn("Global metrics notice:", err?.message);
             }
           });
@@ -365,10 +375,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     (acc, s) => acc + (s.totalRecoveryInr || 0),
     0,
   );
-  const totalMrr = summary?.mrr ?? legacyMetrics?.mrr ?? computedFallback.mrr;
-  const totalArr = summary?.arr ?? totalMrr * 12;
-  const arpu = summary?.arpu ?? computedFallback.arpu;
+  const isTelemetryUnavailable =
+    !usedApiBackend && legacyMetricsLoaded && !legacyMetrics && merchants.length === 0;
+  const totalMrr = usedApiBackend
+    ? (summary?.mrr ?? computedFallback.mrr)
+    : (legacyMetrics?.mrr ?? computedFallback.mrr);
+  const totalArr = usedApiBackend
+    ? (summary?.arr ?? totalMrr * 12)
+    : totalMrr * 12;
+  const activeSubscriptionsCount = usedApiBackend
+    ? activeSummary.activeSubscriptions
+    : (legacyMetrics?.activeSubscriptions ?? activeSummary.activeSubscriptions);
+  const arpu = usedApiBackend
+    ? (summary?.arpu ?? computedFallback.arpu)
+    : activeSubscriptionsCount > 0
+      ? Math.round(totalMrr / activeSubscriptionsCount)
+      : 0;
   const netNewMrr = summary?.netNewMrr ?? 0;
+  const formattedMrr = isTelemetryUnavailable
+    ? "Unavailable"
+    : `₹${totalMrr.toLocaleString("en-IN")}`;
+  const lastReconciledTimestamp =
+    legacyMetrics?.lastReconciledAtMs ?? legacyMetrics?.updatedAtMs ?? null;
+  const formattedLastReconciled = lastReconciledTimestamp
+    ? new Date(lastReconciledTimestamp).toLocaleString("en-IN", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      })
+    : null;
+  const rawConversionRate = usedApiBackend
+    ? activeSummary.trialToPaidConversionRate
+    : (legacyMetrics?.trialToPaidConversionRate ?? activeSummary.trialToPaidConversionRate);
+  const conversionPercent = Math.min(100, Math.max(0, rawConversionRate));
 
   const filteredMerchants = merchants.filter((s) => {
     const matchesSearch =
@@ -420,6 +458,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <p className="text-gray-500 font-medium">
               DukaanMitra OS Unified Revenue Intelligence · Role:{" "}
               <span className="font-mono text-indigo-600">{session?.role}</span>
+              {formattedLastReconciled
+                ? ` · Last reconciled: ${formattedLastReconciled}`
+                : isTelemetryUnavailable
+                  ? " · Global telemetry not yet initialized"
+                  : ""}
             </p>
           </div>
         </div>
@@ -466,19 +509,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <StatWidget
           label="Platform MRR"
-          value={`₹${totalMrr.toLocaleString("en-IN")}`}
+          value={formattedMrr}
           icon={<IndianRupee size={24} />}
           color="rose"
         />
         <StatWidget
           label="Annual Run Rate (ARR)"
-          value={`₹${totalArr.toLocaleString("en-IN")}`}
+          value={isTelemetryUnavailable ? "—" : `₹${totalArr.toLocaleString("en-IN")}`}
           icon={<TrendingUp size={24} />}
           color="emerald"
         />
         <StatWidget
           label="Active Subscriptions"
-          value={activeSummary.activeSubscriptions}
+          value={isTelemetryUnavailable ? "—" : activeSubscriptionsCount}
           icon={<ArrowUpRight size={24} />}
           color="amber"
         />
@@ -559,9 +602,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               MRR by Plan Tier
             </h2>
             <p className="text-xs text-slate-500 font-medium">
-              {activeSummary.totalShops} total shops ·{" "}
-              {activeSummary.activeTrials} trials ·{" "}
-              {activeSummary.trialToPaidConversionRate}% conversion
+              {legacyMetrics?.totalShops ?? activeSummary.totalShops} total shops ·{" "}
+              {legacyMetrics?.activeTrials ?? activeSummary.activeTrials} trials ·{" "}
+              <span>{isTelemetryUnavailable ? "—" : `${conversionPercent.toFixed(1)}%`}</span> conversion
             </p>
           </div>
 

@@ -279,6 +279,7 @@ export interface GlobalAdminMetrics {
   mrrByPlan?: MrrBreakdownByPlan;
   period?: string;
   updatedAtMs: number | null;
+  lastReconciledAtMs?: number | null;
   lastPeriodKey?: string;
   lastVarianceAmount?: number;
   lastVariancePct?: number;
@@ -324,7 +325,7 @@ export interface SubscriptionOrder {
   currency: "INR";
   razorpayOrderId: string;
   razorpayPaymentId?: string;
-  status: "created" | "paid";
+  status: "created" | "paid" | "refunded" | "cancelled";
   createdAtMs: number;
   paidAtMs?: number | null;
 }

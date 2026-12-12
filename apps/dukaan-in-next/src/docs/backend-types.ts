@@ -130,6 +130,7 @@ export type GlobalMetrics = {
   netNewMrr?: number;
   mrrByPlan?: Record<"free" | "basic" | "pro" | "enterprise", { shops: number; mrr: number }>;
   updatedAt: any;
+  lastReconciledAt?: any;
 };
 
 export type ShopInsight = {

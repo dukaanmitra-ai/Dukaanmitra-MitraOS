@@ -649,6 +649,7 @@ export function mapGlobalMetricsDoc(
     netNewMrr: safeFiniteNumber(data.netNewMrr, 0),
     period: optionalString(data, "period"),
     updatedAtMs: toMillis(data.updatedAt),
+    lastReconciledAtMs: toMillis(data.lastReconciledAt) ?? toMillis(data.updatedAt),
     lastPeriodKey: optionalString(data, "lastPeriodKey"),
     lastVarianceAmount:
       typeof data.lastVarianceAmount === "number" && Number.isFinite(data.lastVarianceAmount)
@@ -702,7 +703,12 @@ export function mapOrderDoc(docId: string, rawData: unknown): SubscriptionOrder 
     );
   }
   const status = data.status;
-  if (status !== "created" && status !== "paid") {
+  if (
+    status !== "created" &&
+    status !== "paid" &&
+    status !== "refunded" &&
+    status !== "cancelled"
+  ) {
     throw new AdapterError(
       "INVALID_SCHEMA",
       `Invalid order status "${String(status)}" on order "${docId}".`,
