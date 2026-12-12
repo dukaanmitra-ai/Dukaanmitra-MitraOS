@@ -401,7 +401,8 @@ public class MainActivity extends AppCompatActivity {
               ].map((item) => (
                 <label
                   key={item.id}
-                  onClick={() => setWhatsappMsgType(item.id)}
+                  htmlFor={`whatsapp-msg-${item.id}`}
+                  aria-label={item.title}
                   className={`block p-4 rounded-2xl border-2 transition-all cursor-pointer ${
                     whatsappMsgType === item.id
                       ? "border-emerald-500 bg-emerald-950/20"
@@ -410,16 +411,17 @@ public class MainActivity extends AppCompatActivity {
                 >
                   <div className="flex gap-4 items-start">
                     <input
+                      id={`whatsapp-msg-${item.id}`}
                       type="radio"
                       name="msgType"
                       checked={whatsappMsgType === item.id}
-                      onChange={() => {}}
+                      onChange={() => setWhatsappMsgType(item.id)}
                       className="mt-1 accent-emerald-400"
                     />
                     <div>
-                      <h5 className="font-black text-xs text-white uppercase tracking-wider leading-relaxed">
+                      <span className="block font-black text-xs text-white uppercase tracking-wider leading-relaxed">
                         {item.title}
-                      </h5>
+                      </span>
                       <p className="text-[10px] text-slate-400 mt-1">
                         {item.desc}
                       </p>
@@ -431,9 +433,9 @@ public class MainActivity extends AppCompatActivity {
 
             {/* Simulated Live Preview of WhatsApp message */}
             <div className="space-y-2">
-              <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
+              <p className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
                 Prefilled Custom WhatsApp Message Preview:
-              </label>
+              </p>
               <div className="bg-slate-950 p-4 rounded-xl text-slate-300 font-mono text-[10px] leading-relaxed border border-slate-800 whitespace-pre-wrap">
                 "{messageTemplates[whatsappMsgType]}"
               </div>
@@ -442,10 +444,14 @@ public class MainActivity extends AppCompatActivity {
             {/* Custom Admin Phone Input */}
             <div className="flex gap-4">
               <div className="flex-1">
-                <label className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                <label
+                  htmlFor="target-admin-phone"
+                  className="text-[10px] font-black uppercase tracking-wider text-slate-500"
+                >
                   Target Admin Support:
                 </label>
                 <input
+                  id="target-admin-phone"
                   type="text"
                   value={customPhone}
                   onChange={(e) => setCustomPhone(e.target.value)}

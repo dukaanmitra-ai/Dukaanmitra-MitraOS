@@ -2,13 +2,31 @@ import React from "react";
 import { cn } from "../../lib/utils";
 import { Loader2 } from "lucide-react";
 
-export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+interface BaseButtonProps
+  extends Omit<
+    React.ButtonHTMLAttributes<HTMLButtonElement>,
+    "aria-label" | "aria-labelledby"
+  > {
   variant?: "primary" | "secondary" | "outline" | "ghost" | "danger";
-  size?: "sm" | "md" | "lg" | "xl" | "icon";
   isLoading?: boolean;
   leftIcon?: React.ReactNode;
   rightIcon?: React.ReactNode;
 }
+
+type IconButtonProps = BaseButtonProps & {
+  size: "icon";
+} & (
+  | { "aria-label": string; "aria-labelledby"?: string }
+  | { "aria-label"?: string; "aria-labelledby": string }
+);
+
+type StandardButtonProps = BaseButtonProps & {
+  size?: "sm" | "md" | "lg" | "xl";
+  "aria-label"?: string;
+  "aria-labelledby"?: string;
+};
+
+export type ButtonProps = IconButtonProps | StandardButtonProps;
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   (
@@ -16,6 +34,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       className,
       variant = "primary",
       size = "md",
+      type = "button",
       isLoading,
       leftIcon,
       rightIcon,
@@ -48,6 +67,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     return (
       <button
         ref={ref}
+        type={type}
         className={cn(
           "inline-flex items-center justify-center gap-3 font-black uppercase tracking-[0.15em] italic transition-all active:scale-95 disabled:opacity-50 disabled:pointer-events-none select-none",
           variants[variant],
@@ -59,12 +79,29 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         {...props}
       >
         {isLoading ? (
-          <Loader2 className="h-5 w-5 animate-spin" />
+          <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
         ) : (
           <>
-            {leftIcon && <span className="shrink-0">{leftIcon}</span>}
-            {children}
-            {rightIcon && <span className="shrink-0">{rightIcon}</span>}
+            {leftIcon && (
+              <span className="shrink-0" aria-hidden="true">
+                {leftIcon}
+              </span>
+            )}
+            {size === "icon" ? (
+              <span
+                className="inline-flex items-center justify-center"
+                aria-hidden="true"
+              >
+                {children}
+              </span>
+            ) : (
+              children
+            )}
+            {rightIcon && (
+              <span className="shrink-0" aria-hidden="true">
+                {rightIcon}
+              </span>
+            )}
           </>
         )}
       </button>

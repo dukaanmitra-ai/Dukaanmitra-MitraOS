@@ -675,10 +675,12 @@ const Layout: React.FC<LayoutProps> = ({
         <Button
           variant="ghost"
           size="icon"
+          aria-label="Open navigation menu"
+          aria-expanded={mobileDrawerOpen}
           className="text-white hover:bg-white/10"
           onClick={() => setMobileDrawerOpen(!mobileDrawerOpen)}
         >
-          <Menu size={24} />
+          <Menu size={24} aria-hidden="true" />
         </Button>
       </div>
 
@@ -698,12 +700,15 @@ const Layout: React.FC<LayoutProps> = ({
             <div className="text-2xl font-black italic tracking-tighter">
               DukaanMitra
             </div>
-            <button
-              className="text-slate-400 p-2"
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Close navigation menu"
+              className="h-10 w-10 md:h-10 md:w-10 text-slate-400 hover:text-white hover:bg-white/10"
               onClick={() => setMobileDrawerOpen(false)}
             >
-              ✕
-            </button>
+              <span aria-hidden="true">✕</span>
+            </Button>
           </div>
           <nav className="flex-1 space-y-2">
             {navItems.map((item) => (

@@ -455,11 +455,15 @@ export const AiEngineeringEcosystem: React.FC = () => {
 
               {/* Prompt Input Box */}
               <div className="space-y-3">
-                <label className="text-xs font-black uppercase tracking-wider text-slate-400 block">
+                <label
+                  htmlFor="merchant-command-input"
+                  className="text-xs font-black uppercase tracking-wider text-slate-400 block"
+                >
                   Natural Language Merchant Command:
                 </label>
                 <div className="flex gap-2">
                   <input
+                    id="merchant-command-input"
                     type="text"
                     value={llmPromptInput}
                     onChange={(e) => setLlmPromptInput(e.target.value)}

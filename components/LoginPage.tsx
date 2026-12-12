@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { Card } from "./ui/Card";
 import { Button } from "./ui/Button";
+import { Input } from "./ui/Input";
 import { getFirebaseAuth, isFirebaseConfigured } from "../firebase";
 import { signInWithPopup, GoogleAuthProvider, signInWithEmailAndPassword } from "firebase/auth";
 
@@ -142,29 +143,27 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess: _onLoginSu
           )}
 
           <form onSubmit={handleEmailLogin} className="space-y-3.5">
-            <div className="space-y-1">
-              <label className="text-[11px] font-bold text-slate-400">Mobile / Email</label>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="9829012345 or shop@gmail.com"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-            </div>
+            <Input
+              label="Mobile / Email"
+              type="text"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="9829012345 or shop@gmail.com"
+              wrapperClassName="space-y-1"
+              labelClassName="ml-0 text-[11px] font-bold normal-case tracking-normal text-slate-400 group-focus-within:text-indigo-400"
+              className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs font-normal text-white placeholder:text-slate-500 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500"
+            />
 
-            <div className="space-y-1">
-              <label className="text-[11px] font-bold text-slate-400">PIN / Password</label>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
+            <Input
+              label="PIN / Password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              wrapperClassName="space-y-1"
+              labelClassName="ml-0 text-[11px] font-bold normal-case tracking-normal text-slate-400 group-focus-within:text-indigo-400"
+              className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-xs font-normal text-white placeholder:text-slate-500 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500"
+            />
 
             <Button
               type="submit"

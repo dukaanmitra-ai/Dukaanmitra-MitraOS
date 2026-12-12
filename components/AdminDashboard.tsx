@@ -178,6 +178,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <Card.Title>Verified Shops</Card.Title>
             <div className="w-72">
               <Input
+                aria-label="Search shops"
                 placeholder="Search shops..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
@@ -201,7 +202,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <th className="px-8 py-5 text-right">Recovery</th>
                       <th className="px-8 py-5 text-right">Entries</th>
                       <th className="px-8 py-5">Status</th>
-                      <th className="px-8 py-5"></th>
+                      <th className="px-8 py-5">
+                        <span className="sr-only">Actions</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-50">
@@ -242,9 +245,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <Button
                             variant="ghost"
                             size="icon"
+                            aria-label={`More actions for ${s.name}`}
                             className="h-10 w-10"
                           >
-                            <MoreVertical size={20} />
+                            <MoreVertical size={20} aria-hidden="true" />
                           </Button>
                         </td>
                       </tr>

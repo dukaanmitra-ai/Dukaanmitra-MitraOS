@@ -98,10 +98,14 @@ const FreeTools: React.FC = () => {
 
           <div className="bg-white p-8 md:p-12 rounded-[4rem] shadow-2xl border border-slate-100 space-y-8 relative overflow-hidden">
             <div className="space-y-4">
-              <label className="text-xs font-black uppercase tracking-wider text-slate-400 ml-2">
+              <label
+                htmlFor="ai-parser-message"
+                className="text-xs font-black uppercase tracking-wider text-slate-400 ml-2 block"
+              >
                 Type your message (e.g., Aloo 50, Pyaaz 30)
               </label>
               <textarea
+                id="ai-parser-message"
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
                 placeholder="Ex: 5kg Aata - 200, 1L Oil - 180"

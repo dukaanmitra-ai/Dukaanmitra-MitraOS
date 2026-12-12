@@ -41,6 +41,7 @@ import type {
 } from "../services/adapters/types";
 import { Button } from "./ui/Button";
 import { Input } from "./ui/Input";
+import { Textarea } from "./ui/Textarea";
 import { Card } from "./ui/Card";
 import { StatWidget } from "./ui/StatWidget";
 
@@ -546,7 +547,8 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
             </div>
             <div className="p-4 bg-white border-t flex gap-2">
               <Input
-                className="flex-1"
+                aria-label="Message customer"
+                wrapperClassName="flex-1"
                 placeholder="Type a message or use One-Click Actions..."
               />
               <Button variant="primary">SEND</Button>
@@ -1045,17 +1047,14 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
                 ))}
               </div>
 
-              <div className="space-y-2">
-                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-2">
-                  Campaign Details
-                </label>
-                <textarea
-                  value={marketingDetails}
-                  onChange={(e) => setMarketingDetails(e.target.value)}
-                  placeholder="e.g., 20% off on all dairy items this Sunday!"
-                  className="w-full bg-slate-50 border-2 border-slate-100 rounded-3xl p-6 h-32 font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
+              <Textarea
+                label="Campaign Details"
+                value={marketingDetails}
+                onChange={(e) => setMarketingDetails(e.target.value)}
+                placeholder="e.g., 20% off on all dairy items this Sunday!"
+                labelClassName="tracking-widest"
+                className="h-32"
+              />
 
               <div className="flex gap-4">
                 <Button
@@ -1257,12 +1256,15 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
                   Protocol: {selectedAlert.title}
                 </p>
               </div>
-              <button
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Close alert modal"
                 onClick={() => setSelectedAlert(null)}
-                className="relative z-10 text-slate-500 hover:text-white transition-colors"
+                className="relative z-10 h-10 w-10 md:h-10 md:w-10 text-slate-400 hover:text-white hover:bg-white/10"
               >
-                <span className="text-3xl font-light leading-none">✕</span>
-              </button>
+                <span className="text-2xl font-light leading-none" aria-hidden="true">✕</span>
+              </Button>
               <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-600/20 rounded-full blur-[100px] translate-x-1/3 -translate-y-1/3"></div>
             </div>
 
