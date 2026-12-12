@@ -1,76 +1,17 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
-import type { MvpRole } from "../../services/adapters/types";
+import {
+  getPermissionsForRole,
+  isCrossTenantReadRole,
+  isPlatformAdminRole,
+  isShopOwnerRole,
+  normalizeRoleToCanonical,
+  type PlatformPermission,
+} from "../../services/adapters/rbac.generated";
 import type { AuthenticatedRequest, ServerAuthContext } from "./authContext";
 import { ServerSecurityError } from "./firebaseAdmin";
 import { sendSafeError } from "./guards";
 
-export type PlatformPermission =
-  | "shop:read"
-  | "shop:update"
-  | "shop:delete"
-  | "ledger:read"
-  | "ledger:write"
-  | "customer:read"
-  | "customer:write"
-  | "insights:read"
-  | "insights:delete"
-  | "ai:invoke"
-  | "ai:approve_action"
-  | "whatsapp:send"
-  | "billing:manage"
-  | "admin:metrics"
-  | "admin:shops";
-
-const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPermission>>> = {
-  staff: new Set<PlatformPermission>([
-    "shop:read",
-    "ledger:read",
-    "ledger:write",
-    "customer:read",
-    "customer:write",
-    "insights:read",
-    "ai:invoke",
-  ]),
-  owner: new Set<PlatformPermission>([
-    "shop:read",
-    "shop:update",
-    "ledger:read",
-    "ledger:write",
-    "customer:read",
-    "customer:write",
-    "insights:read",
-    "insights:delete",
-    "ai:invoke",
-    "ai:approve_action",
-    "whatsapp:send",
-    "billing:manage",
-  ]),
-  franchise_admin: new Set<PlatformPermission>([
-    "shop:read",
-    "ledger:read",
-    "customer:read",
-    "insights:read",
-    "admin:metrics",
-    "admin:shops",
-  ]),
-  super_admin: new Set<PlatformPermission>([
-    "shop:read",
-    "shop:update",
-    "shop:delete",
-    "ledger:read",
-    "ledger:write",
-    "customer:read",
-    "customer:write",
-    "insights:read",
-    "insights:delete",
-    "ai:invoke",
-    "ai:approve_action",
-    "whatsapp:send",
-    "billing:manage",
-    "admin:metrics",
-    "admin:shops",
-  ]),
-};
+export type { PlatformPermission };
 
 export function requireAuthenticatedUser(
   ctx: ServerAuthContext | undefined | null,
@@ -121,8 +62,9 @@ export function requirePlatformAdmin(
   options: { superAdminOnly?: boolean } = {},
 ): ServerAuthContext {
   const active = requireActiveUser(ctx);
+  const canonicalRole = normalizeRoleToCanonical(active.role);
   if (options.superAdminOnly) {
-    if (active.role !== "super_admin") {
+    if (canonicalRole !== "super_admin") {
       throw new ServerSecurityError(
         403,
         "FORBIDDEN",
@@ -132,7 +74,7 @@ export function requirePlatformAdmin(
     return active;
   }
 
-  if (active.role !== "super_admin" && active.role !== "franchise_admin") {
+  if (!isPlatformAdminRole(active.role)) {
     throw new ServerSecurityError(
       403,
       "FORBIDDEN",
@@ -157,11 +99,12 @@ export function requireShopMembership(
     );
   }
 
-  if (active.role === "super_admin") {
+  const canonicalRole = normalizeRoleToCanonical(active.role);
+  if (canonicalRole === "super_admin") {
     return active;
   }
 
-  if (active.role === "franchise_admin" && options.allowFranchiseRead) {
+  if (isCrossTenantReadRole(active.role) && options.allowFranchiseRead) {
     return active;
   }
 
@@ -182,10 +125,11 @@ export function requireShopOwner(
   shopOwnerUid?: string | null,
 ): ServerAuthContext {
   const member = requireShopMembership(ctx, targetShopId);
-  if (member.role === "super_admin") {
+  const canonicalRole = normalizeRoleToCanonical(member.role);
+  if (canonicalRole === "super_admin") {
     return member;
   }
-  if (member.role !== "owner") {
+  if (!isShopOwnerRole(member.role)) {
     throw new ServerSecurityError(
       403,
       "OWNER_ROLE_REQUIRED",
@@ -208,7 +152,7 @@ export function requirePermission(
   targetShopId?: string | null,
 ): ServerAuthContext {
   const active = requireActiveUser(ctx);
-  const allowed = ROLE_PERMISSIONS[active.role];
+  const allowed = getPermissionsForRole(active.role);
   if (!allowed || !allowed.has(permission)) {
     throw new ServerSecurityError(
       403,

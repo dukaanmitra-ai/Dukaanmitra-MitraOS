@@ -5,7 +5,24 @@
  * Firestore collection paths or raw database field names.
  */
 
-export type MvpRole = "owner" | "staff" | "franchise_admin" | "super_admin";
+import type {
+  AcceptedRole,
+  CanonicalRole,
+  LegacyRole,
+} from "./rbac.generated";
+
+export {
+  CANONICAL_ROLES,
+  DEFAULT_SELF_REGISTRATION_ROLE,
+  LEGACY_ROLE_ALIASES,
+  RBAC_SCHEMA_VERSION,
+  isAcceptedRole,
+  isCanonicalRole,
+  normalizeRoleToCanonical,
+} from "./rbac.generated";
+export type { AcceptedRole, CanonicalRole, LegacyRole };
+
+export type MvpRole = AcceptedRole;
 
 export type LegacyUiRole = "merchant" | "superadmin";
 

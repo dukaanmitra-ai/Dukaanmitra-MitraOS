@@ -44,20 +44,55 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    // BEGIN GENERATED RBAC HELPERS (DO NOT EDIT — synced from schema/rbac-policy.json)
+    // Schema v1.0.0 (sha256:fa0f617bc4ed1883)
+    function canonicalRole(role) {
+      return (
+        role == 'owner' ? 'client' :
+        role == 'staff' ? 'client' :
+        role == 'manager' ? 'delivery_lead' :
+        role == 'franchise_admin' ? 'sales_rep' :
+        role == 'operator' ? 'delivery_lead' :
+        role == 'merchant' ? 'client' :
+        role == 'superadmin' ? 'super_admin' :
+        (role in ['super_admin', 'sales_rep', 'delivery_lead', 'finance', 'client'] ? role : '')
+      );
+    }
+
     function isSuperAdmin() {
       return userDocExists() &&
         isActiveUser(getUserProfile()) &&
-        getUserProfile().role == 'super_admin';
+        canonicalRole(getUserProfile().role) == 'super_admin';
+    }
+
+    function isFinance() {
+      return userDocExists() &&
+        isActiveUser(getUserProfile()) &&
+        canonicalRole(getUserProfile().role) == 'finance';
+    }
+
+    function isSalesRep() {
+      return userDocExists() &&
+        isActiveUser(getUserProfile()) &&
+        canonicalRole(getUserProfile().role) == 'sales_rep';
+    }
+
+    function isDeliveryLead() {
+      return userDocExists() &&
+        isActiveUser(getUserProfile()) &&
+        canonicalRole(getUserProfile().role) == 'delivery_lead';
     }
 
     function isFranchiseAdmin() {
       return userDocExists() &&
         isActiveUser(getUserProfile()) &&
-        getUserProfile().role == 'franchise_admin';
+        (getUserProfile().role == 'franchise_admin' || canonicalRole(getUserProfile().role) == 'sales_rep');
     }
 
     function isPlatformAdmin() {
-      return isSuperAdmin() || isFranchiseAdmin();
+      return userDocExists() &&
+        isActiveUser(getUserProfile()) &&
+        canonicalRole(getUserProfile().role) in ['super_admin', 'finance', 'sales_rep', 'delivery_lead'];
     }
 
     function isShopMember(shopId) {
@@ -65,7 +100,7 @@ service cloud.firestore {
         isActiveUser(getUserProfile()) &&
         getUserProfile().shopId is string &&
         getUserProfile().shopId == shopId &&
-        (getUserProfile().role == 'owner' || getUserProfile().role == 'staff');
+        getUserProfile().role in ['client', 'owner', 'staff', 'merchant'];
     }
 
     function isShopOwner(shopId) {
@@ -73,10 +108,15 @@ service cloud.firestore {
         isActiveUser(getUserProfile()) &&
         getUserProfile().shopId is string &&
         getUserProfile().shopId == shopId &&
-        getUserProfile().role == 'owner' &&
+        getUserProfile().role in ['client', 'owner', 'merchant'] &&
         exists(/databases/$(database)/documents/shops/$(shopId)) &&
         get(/databases/$(database)/documents/shops/$(shopId)).data.owner_id == request.auth.uid;
     }
+
+    function isValidSelfRegistrationRole(role) {
+      return role == 'client';
+    }
+    // END GENERATED RBAC HELPERS
 
     function isShopOperational(shopId) {
       return exists(/databases/$(database)/documents/shops/$(shopId)) &&
@@ -91,7 +131,7 @@ service cloud.firestore {
       return isSelf(userId) &&
         data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'status', 'shopId', 'createdAt', 'lastLogin', 'updated_at']) &&
         data.uid == request.auth.uid &&
-        data.role == 'owner' &&
+        isValidSelfRegistrationRole(data.role) &&
         data.status == 'active' &&
         (!('shopId' in data) || data.shopId == null);
     }

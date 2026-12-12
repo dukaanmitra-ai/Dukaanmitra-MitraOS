@@ -9,6 +9,8 @@
     "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
     "preview": "vite preview",
     "lint": "eslint .",
+    "rbac:generate": "node scripts/generate-rbac.mjs",
+    "rbac:check": "node scripts/generate-rbac.mjs --check",
     "i18n-audit": "python3 scripts/i18n-checker.py",
     "heading-audit": "node scripts/validate-headings.js",
     "test": "vitest",

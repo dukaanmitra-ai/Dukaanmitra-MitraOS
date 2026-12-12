@@ -20,15 +20,18 @@ import {
   normalizeFirestoreError,
 } from "./mappers";
 import {
+  isCrossTenantReadRole,
+  isPlatformAdminRole,
+  isShopOwnerRole,
+  normalizeRoleToCanonical,
+} from "./rbac.generated";
+import {
   AdapterError,
   type AuthSession,
-  type MvpRole,
   type ShopOnboardingRequest,
   type ShopOnboardingResult,
   type ShopOnboardingService,
 } from "./types";
-
-const ADMIN_ROLES = new Set<MvpRole>(["super_admin", "franchise_admin"]);
 
 /**
  * Pure session evaluator — validates role, account status, and sessionRevokedAt
@@ -81,9 +84,8 @@ export function evaluateUserSession(params: {
     );
   }
 
-  const canAccessAdmin = ADMIN_ROLES.has(profile.role);
-  const canManageShop =
-    profile.role === "owner" || profile.role === "super_admin";
+  const canAccessAdmin = isPlatformAdminRole(profile.role);
+  const canManageShop = isShopOwnerRole(profile.role);
 
   return {
     uid: profile.uid,
@@ -139,11 +141,12 @@ export function assertShopAccess(
     throw new AdapterError("INVALID_INPUT", "A valid shopId is required.");
   }
 
-  if (session.role === "super_admin") {
+  const canonicalRole = normalizeRoleToCanonical(session.role);
+  if (canonicalRole === "super_admin") {
     return session;
   }
 
-  if (session.role === "franchise_admin") {
+  if (isCrossTenantReadRole(session.role)) {
     if (options.requireOwner) {
       throw new AdapterError(
         "FORBIDDEN",
@@ -161,7 +164,7 @@ export function assertShopAccess(
     );
   }
 
-  if (options.requireOwner && session.role !== "owner") {
+  if (options.requireOwner && !isShopOwnerRole(session.role)) {
     throw new AdapterError(
       "FORBIDDEN",
       "Only the shop owner can perform this action.",
@@ -194,7 +197,7 @@ export function assertAdminAccess(
     );
   }
 
-  if (options.superAdminOnly && session.role !== "super_admin") {
+  if (options.superAdminOnly && normalizeRoleToCanonical(session.role) !== "super_admin") {
     throw new AdapterError(
       "FORBIDDEN",
       "Super Admin privileges are required for this action.",
@@ -202,7 +205,7 @@ export function assertAdminAccess(
     );
   }
 
-  if (!ADMIN_ROLES.has(session.role)) {
+  if (!isPlatformAdminRole(session.role)) {
     throw new AdapterError(
       "FORBIDDEN",
       "Platform administrator privileges are required to view global metrics.",
