@@ -1,0 +1,59 @@
+{
+  "id": "dukaanmitra-payment-reminder-v1",
+  "name": "DukaanMitra — Udhaar Payment Reminder (HMAC Verified)",
+  "active": true,
+  "versionId": "1.0.0",
+  "settings": {
+    "executionOrder": "v1",
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true
+  },
+  "tags": [
+    { "name": "dukaanmitra" },
+    { "name": "credit-recovery" },
+    { "name": "hmac-signed" }
+  ],
+  "nodes": [
+    {
+      "id": "webhook-trigger",
+      "name": "Payment Reminder Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "payment_reminder",
+        "responseMode": "lastNode"
+      }
+    },
+    {
+      "id": "verify-hmac-rbac",
+      "name": "Verify HMAC-SHA256 & 5-Tier RBAC",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 300],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst secret = $env.DUKAANMITRA_WEBHOOK_SECRET || '';\nif (!secret) { throw new Error('DUKAANMITRA_WEBHOOK_SECRET not configured'); }\nconst headers = $input.first().json.headers || {};\nconst sig = headers['x-dukaanmitra-signature'] || '';\nconst ts = headers['x-dukaanmitra-timestamp'] || '';\nconst body = JSON.stringify($input.first().json.body || {});\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(`${ts}.${body}`).digest('hex');\nif (!sig || sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {\n  throw new Error('HTTP 401: Invalid HMAC-SHA256 signature');\n}\nconst allowedRoles = ['super_admin', 'finance', 'operations', 'developer', 'owner'];\nconst role = String(($input.first().json.body || {}).actorRole || '').toLowerCase();\nif (!allowedRoles.includes(role)) {\n  throw new Error('HTTP 403: Unauthorized RBAC role for payment_reminder');\n}\nreturn [{ json: { verified: true, eventType: 'payment_reminder', maxUnapprovedSpending: 0, ...($input.first().json.body || {}) } }];"
+      }
+    },
+    {
+      "id": "audit-callback",
+      "name": "Audit & Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [760, 300],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'processed', workflow: 'payment-reminder', verified: true, shopId: $json.shopId }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "Payment Reminder Webhook": {
+      "main": [[{ "node": "Verify HMAC-SHA256 & 5-Tier RBAC", "type": "main", "index": 0 }]]
+    },
+    "Verify HMAC-SHA256 & 5-Tier RBAC": {
+      "main": [[{ "node": "Audit & Respond", "type": "main", "index": 0 }]]
+    }
+  }
+}
