@@ -1,4 +1,10 @@
 import {
+  ALL_ACCEPTED_ROLES,
+  isAcceptedRole,
+  isPlatformAdminRole,
+  normalizeRoleToCanonical,
+} from "./rbac.generated";
+import {
   AdapterError,
   type AdminShopSummary,
   type CanonicalCustomer,
@@ -21,13 +27,7 @@ import {
   type UserAccountStatus,
 } from "./types";
 
-const VALID_ROLES = new Set<MvpRole>([
-  "super_admin",
-  "sales_rep",
-  "delivery_lead",
-  "finance",
-  "client",
-]);
+const VALID_ROLES = ALL_ACCEPTED_ROLES;
 
 const VALID_USER_STATUSES = new Set<UserAccountStatus>([
   "active",
@@ -224,8 +224,8 @@ function safeFiniteNumber(
 // ============================================================================
 
 export function parseMvpRole(rawRole: unknown): MvpRole {
-  if (typeof rawRole === "string" && VALID_ROLES.has(rawRole as MvpRole)) {
-    return rawRole as MvpRole;
+  if (isAcceptedRole(rawRole)) {
+    return rawRole.trim().toLowerCase() as MvpRole;
   }
   throw new AdapterError(
     "INVALID_SCHEMA",
@@ -235,11 +235,14 @@ export function parseMvpRole(rawRole: unknown): MvpRole {
 }
 
 export function mapMvpRoleToLegacyRole(role: MvpRole): LegacyUiRole {
-  if (role === "super_admin" || role === "finance") {
+  const canonical = normalizeRoleToCanonical(role);
+  if (canonical === "super_admin" || canonical === "finance") {
     return "superadmin";
   }
   return "merchant";
 }
+
+export { normalizeRoleToCanonical };
 
 export function parseUserAccountStatus(rawStatus: unknown): UserAccountStatus {
   if (

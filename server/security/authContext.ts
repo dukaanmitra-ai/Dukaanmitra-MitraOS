@@ -1,5 +1,11 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import type { DecodedIdToken } from "firebase-admin/auth";
+import {
+  DEFAULT_SELF_REGISTRATION_ROLE,
+  isAcceptedRole,
+  normalizeRoleToCanonical,
+  type CanonicalRole,
+} from "../../services/adapters/rbac.generated";
 import type { MvpRole } from "../../services/adapters/types";
 import {
   CANONICAL_ROLES,
@@ -31,6 +37,7 @@ export interface ServerAuthContext {
   readonly uid: string;
   readonly email: string;
   readonly role: MvpRole;
+  readonly canonicalRole: CanonicalRole;
   readonly status: "active" | "pending" | "suspended";
   readonly tenantId: string | null;
   readonly shopId: string | null;
@@ -52,8 +59,6 @@ export interface AuthVerificationDeps {
   nowMs?: () => number;
 }
 
-export const ALLOWED_ROLES = new Set<MvpRole>(CANONICAL_ROLES);
-
 function normalizeTimestampMs(value: unknown): number | null {
   if (value === null || value === undefined) return null;
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -71,9 +76,13 @@ function normalizeTimestampMs(value: unknown): number | null {
   return null;
 }
 
-function normalizeRole(raw: unknown): MvpRole {
-  if (isCanonicalRole(raw) && ALLOWED_ROLES.has(raw)) {
-    return raw;
+function normalizeRole(raw: unknown): { role: MvpRole; canonicalRole: CanonicalRole } {
+  if (isAcceptedRole(raw)) {
+    const cleaned = raw.trim().toLowerCase() as MvpRole;
+    const canonicalRole = normalizeRoleToCanonical(cleaned);
+    if (canonicalRole) {
+      return { role: cleaned, canonicalRole };
+    }
   }
   throw new ServerSecurityError(
     403,
@@ -213,6 +222,7 @@ export async function verifyBearerAuthContext(
         uid: decoded.uid,
         email: typeof decoded.email === "string" ? decoded.email : "",
         role,
+        canonicalRole: role,
         status,
         tenantId,
         shopId: tenantId,
@@ -226,7 +236,8 @@ export async function verifyBearerAuthContext(
       return Object.freeze({
         uid: decoded.uid,
         email: typeof decoded.email === "string" ? decoded.email : "",
-        role: "client" as MvpRole,
+        role: DEFAULT_SELF_REGISTRATION_ROLE,
+        canonicalRole: DEFAULT_SELF_REGISTRATION_ROLE,
         status: "active" as const,
         tenantId: null,
         shopId: null,
@@ -243,9 +254,10 @@ export async function verifyBearerAuthContext(
     );
   }
 
-  const role = tokenClaimsCheck.valid
-    ? tokenClaimsCheck.claims.role
+  const resolvedRole = tokenClaimsCheck.valid
+    ? { role: tokenClaimsCheck.claims.role as MvpRole, canonicalRole: tokenClaimsCheck.claims.role as CanonicalRole }
     : normalizeRole(profile.role);
+  const { role, canonicalRole } = resolvedRole;
   const status = tokenClaimsCheck.valid
     ? tokenClaimsCheck.claims.status
     : normalizeStatus(profile.status);
@@ -314,6 +326,7 @@ export async function verifyBearerAuthContext(
           ? decoded.email
           : "",
     role,
+    canonicalRole,
     status,
     tenantId,
     shopId: tenantId,

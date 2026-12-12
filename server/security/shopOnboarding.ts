@@ -1,6 +1,12 @@
 import crypto from "crypto";
 import { z } from "zod";
 import { FieldValue } from "firebase-admin/firestore";
+import {
+  DEFAULT_SELF_REGISTRATION_ROLE,
+  isAcceptedRole,
+  isPlatformAdminRole,
+} from "../../services/adapters/rbac.generated";
+import type { MvpRole } from "../../services/adapters/types";
 import type { ServerAuthContext } from "./authContext";
 import { requireAuthenticatedUser } from "./authorization";
 import { getFirebaseAdmin, ServerSecurityError } from "./firebaseAdmin";
@@ -31,8 +37,6 @@ const OnboardingInputSchema = z
   .strict(); // Explicitly rejects unknown client-supplied fields like shopId, role, status, plan, owner_id
 
 export type ValidatedOnboardingInput = z.infer<typeof OnboardingInputSchema>;
-
-import type { MvpRole } from "../../services/adapters/types";
 
 export interface ProvisionedShopResult {
   shopId: string;
@@ -94,14 +98,9 @@ function createFirestoreOnboardingStore(): OnboardingStoreAdapter {
           );
           if (existingShopSnap.exists) {
             const shopData = existingShopSnap.data() ?? {};
-            const currentRole: MvpRole =
-              existingUser?.role === "super_admin" ||
-              existingUser?.role === "sales_rep" ||
-              existingUser?.role === "delivery_lead" ||
-              existingUser?.role === "finance" ||
-              existingUser?.role === "client"
-                ? existingUser.role
-                : "client";
+            const currentRole: MvpRole = isAcceptedRole(existingUser?.role)
+              ? (existingUser.role.trim().toLowerCase() as MvpRole)
+              : DEFAULT_SELF_REGISTRATION_ROLE;
             return {
               shopId: existingShopId,
               role: currentRole,
@@ -123,11 +122,11 @@ function createFirestoreOnboardingStore(): OnboardingStoreAdapter {
         const now = new Date();
         const trialEndsAt = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
 
-        // Preserve existing approved role if already set, otherwise assign least-privilege client tier
+        // Preserve existing approved platform role if already set, otherwise assign least-privilege client tier
         const assignedRole: MvpRole =
-          existingUser?.role === "super_admin" || existingUser?.role === "finance"
-            ? existingUser.role
-            : "client";
+          typeof existingUser?.role === "string" && isPlatformAdminRole(existingUser.role)
+            ? (existingUser.role.trim().toLowerCase() as MvpRole)
+            : DEFAULT_SELF_REGISTRATION_ROLE;
 
         const shopDoc = {
           id: shopId,
@@ -163,7 +162,7 @@ function createFirestoreOnboardingStore(): OnboardingStoreAdapter {
           tx.set(userRef, {
             uid,
             email,
-            role: "owner",
+            role: DEFAULT_SELF_REGISTRATION_ROLE,
             status: "active",
             shopId,
             createdAt: FieldValue.serverTimestamp(),

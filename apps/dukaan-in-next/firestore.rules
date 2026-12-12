@@ -17,6 +17,12 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid is string;
     }
 
+    // BEGIN GENERATED RBAC HELPERS (DO NOT EDIT — synced from schema/rbac-policy.json)
+    // Schema v1.0.0 (sha256:193612508d3381e0)
+    function canonicalRole(role) {
+      return (role in ['super_admin', 'sales_rep', 'delivery_lead', 'finance', 'client'] ? role : '');
+    }
+
     function hasValidClaims() {
       return isAuthenticated() &&
         request.auth.token.tierVersion == 1 &&
@@ -25,7 +31,7 @@ service cloud.firestore {
     }
 
     function hasRole(role) {
-      return hasValidClaims() && request.auth.token.role == role;
+      return hasValidClaims() && canonicalRole(request.auth.token.role) == role;
     }
 
     function isSuperAdmin() {
@@ -52,6 +58,11 @@ service cloud.firestore {
       return isSuperAdmin() || isFinance();
     }
 
+    function isPlatformAdmin() {
+      return hasValidClaims() &&
+        canonicalRole(request.auth.token.role) in ['super_admin', 'finance', 'sales_rep', 'delivery_lead'];
+    }
+
     function isSelf(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
@@ -61,6 +72,11 @@ service cloud.firestore {
         request.auth.token.tenantId is string &&
         request.auth.token.tenantId == shopId;
     }
+
+    function isValidSelfRegistrationRole(role) {
+      return role == 'client';
+    }
+    // END GENERATED RBAC HELPERS
 
     function isShopOperational(shopId) {
       return exists(/databases/$(database)/documents/shops/$(shopId)) &&
@@ -72,7 +88,7 @@ service cloud.firestore {
       return isSelf(userId) &&
         data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'status', 'shopId', 'tenantId', 'createdAt', 'lastLogin', 'updated_at']) &&
         data.uid == request.auth.uid &&
-        data.role == 'client' &&
+        isValidSelfRegistrationRole(data.role) &&
         data.status == 'pending' &&
         (!('shopId' in data) || data.shopId == null) &&
         (!('tenantId' in data) || data.tenantId == null);

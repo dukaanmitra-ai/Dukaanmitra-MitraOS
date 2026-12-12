@@ -1,5 +1,12 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
-import type { MvpRole } from "../../services/adapters/types";
+import {
+  getPermissionsForRole,
+  isCrossTenantReadRole,
+  isPlatformAdminRole,
+  isShopOwnerRole,
+  normalizeRoleToCanonical,
+  type PlatformPermission,
+} from "../../services/adapters/rbac.generated";
 import {
   canApproveLedger,
   isServiceAccountActor,
@@ -9,104 +16,7 @@ import type { AuthenticatedRequest, ServerAuthContext } from "./authContext";
 import { ServerSecurityError } from "./firebaseAdmin";
 import { sendSafeError } from "./guards";
 
-export type PlatformPermission =
-  | "shop:read"
-  | "shop:update"
-  | "shop:delete"
-  | "ledger:read"
-  | "ledger:propose"
-  | "ledger:write"
-  | "ledger:approve"
-  | "customer:read"
-  | "customer:write"
-  | "insights:read"
-  | "insights:delete"
-  | "ai:invoke"
-  | "ai:approve_action"
-  | "whatsapp:send"
-  | "billing:manage"
-  | "billing:invoice_read"
-  | "billing:invoice_write"
-  | "mrr:read"
-  | "mrr:write"
-  | "sales:metrics"
-  | "fulfillment:manage"
-  | "admin:metrics"
-  | "admin:shops"
-  | "claims:sync";
-
-export const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPermission>>> = {
-  super_admin: new Set<PlatformPermission>([
-    "shop:read",
-    "shop:update",
-    "shop:delete",
-    "ledger:read",
-    "ledger:propose",
-    "ledger:write",
-    "ledger:approve",
-    "customer:read",
-    "customer:write",
-    "insights:read",
-    "insights:delete",
-    "ai:invoke",
-    "ai:approve_action",
-    "whatsapp:send",
-    "billing:manage",
-    "billing:invoice_read",
-    "billing:invoice_write",
-    "mrr:read",
-    "mrr:write",
-    "sales:metrics",
-    "fulfillment:manage",
-    "admin:metrics",
-    "admin:shops",
-    "claims:sync",
-  ]),
-  finance: new Set<PlatformPermission>([
-    "shop:read",
-    "ledger:read",
-    "ledger:propose",
-    "ledger:write",
-    "ledger:approve",
-    "customer:read",
-    "insights:read",
-    "ai:approve_action",
-    "billing:manage",
-    "billing:invoice_read",
-    "billing:invoice_write",
-    "mrr:read",
-    "mrr:write",
-    "admin:metrics",
-    "admin:shops",
-  ]),
-  sales_rep: new Set<PlatformPermission>([
-    "shop:read",
-    "customer:read",
-    "insights:read",
-    "mrr:read",
-    "sales:metrics",
-    "admin:metrics",
-  ]),
-  delivery_lead: new Set<PlatformPermission>([
-    "shop:read",
-    "customer:read",
-    "insights:read",
-    "fulfillment:manage",
-  ]),
-  client: new Set<PlatformPermission>([
-    "shop:read",
-    "shop:update",
-    "ledger:read",
-    "ledger:propose",
-    "customer:read",
-    "customer:write",
-    "insights:read",
-    "insights:delete",
-    "ai:invoke",
-    "whatsapp:send",
-    "billing:manage",
-  ]),
-};
+export type { PlatformPermission };
 
 export function requireAuthenticatedUser(
   ctx: ServerAuthContext | undefined | null,
@@ -157,8 +67,9 @@ export function requirePlatformAdmin(
   options: { superAdminOnly?: boolean } = {},
 ): ServerAuthContext {
   const active = requireActiveUser(ctx);
+  const canonicalRole = normalizeRoleToCanonical(active.role);
   if (options.superAdminOnly) {
-    if (active.role !== "super_admin") {
+    if (canonicalRole !== "super_admin") {
       throw new ServerSecurityError(
         403,
         "FORBIDDEN",
@@ -168,7 +79,7 @@ export function requirePlatformAdmin(
     return active;
   }
 
-  if (active.role !== "super_admin" && active.role !== "finance") {
+  if (!isPlatformAdminRole(active.role)) {
     throw new ServerSecurityError(
       403,
       "FORBIDDEN",
@@ -181,6 +92,7 @@ export function requirePlatformAdmin(
 export function requireShopMembership(
   ctx: ServerAuthContext | undefined | null,
   targetShopId: string | undefined | null,
+  options: { allowFranchiseRead?: boolean } = {},
 ): ServerAuthContext {
   const active = requireActiveUser(ctx);
   const cleanShopId = typeof targetShopId === "string" ? targetShopId.trim() : "";
@@ -192,7 +104,12 @@ export function requireShopMembership(
     );
   }
 
-  if (active.role === "super_admin") {
+  const canonicalRole = normalizeRoleToCanonical(active.role);
+  if (canonicalRole === "super_admin") {
+    return active;
+  }
+
+  if (isCrossTenantReadRole(active.role) && options.allowFranchiseRead) {
     return active;
   }
 
@@ -214,10 +131,11 @@ export function requireShopOwner(
   shopOwnerUid?: string | null,
 ): ServerAuthContext {
   const member = requireShopMembership(ctx, targetShopId);
-  if (member.role === "super_admin") {
+  const canonicalRole = normalizeRoleToCanonical(member.role);
+  if (canonicalRole === "super_admin") {
     return member;
   }
-  if (member.role !== "client") {
+  if (!isShopOwnerRole(member.role)) {
     throw new ServerSecurityError(
       403,
       "CLIENT_OWNER_ROLE_REQUIRED",
@@ -283,7 +201,7 @@ export function requirePermission(
   targetShopId?: string | null,
 ): ServerAuthContext {
   const active = requireActiveUser(ctx);
-  const allowed = ROLE_PERMISSIONS[active.role];
+  const allowed = getPermissionsForRole(active.role);
   if (!allowed || !allowed.has(permission)) {
     throw new ServerSecurityError(
       403,
@@ -304,7 +222,14 @@ export function requirePermission(
   }
 
   if (targetShopId !== undefined) {
-    requireShopMembership(active, targetShopId);
+    const allowCrossTenantFinanceRead =
+      normalizeRoleToCanonical(active.role) === "finance" &&
+      !active.tenantId &&
+      !active.shopId &&
+      permission === "ledger:read";
+    requireShopMembership(active, targetShopId, {
+      allowFranchiseRead: allowCrossTenantFinanceRead,
+    });
   }
 
   return active;

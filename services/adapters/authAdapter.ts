@@ -20,9 +20,14 @@ import {
   normalizeFirestoreError,
 } from "./mappers";
 import {
+  isCrossTenantReadRole,
+  isPlatformAdminRole,
+  isShopOwnerRole,
+  normalizeRoleToCanonical,
+} from "./rbac.generated";
+import {
   AdapterError,
   type AuthSession,
-  type MvpRole,
   type ShopOnboardingRequest,
   type ShopOnboardingResult,
   type ShopOnboardingService,
@@ -34,20 +39,23 @@ import {
   MRR_WRITE_ROLES,
 } from "../../shared/mrrContract";
 
-const ADMIN_ROLES = new Set<MvpRole>(["super_admin"]);
-
 export function canReadMrr(session: AuthSession | null | undefined): boolean {
-  return Boolean(session && session.status === "active" && MRR_READ_ROLES.has(session.role));
+  if (!session || session.status !== "active") return false;
+  const canonical = normalizeRoleToCanonical(session.role);
+  return Boolean(canonical && MRR_READ_ROLES.has(canonical));
 }
 
 export function canMutateMrr(session: AuthSession | null | undefined): boolean {
-  return Boolean(session && session.status === "active" && MRR_WRITE_ROLES.has(session.role));
+  if (!session || session.status !== "active") return false;
+  const canonical = normalizeRoleToCanonical(session.role);
+  return Boolean(canonical && MRR_WRITE_ROLES.has(canonical));
 }
 
 export function canAccessInvoices(session: AuthSession | null | undefined): boolean {
-  return Boolean(session && session.status === "active" && INVOICE_READ_ROLES.has(session.role));
+  if (!session || session.status !== "active") return false;
+  const canonical = normalizeRoleToCanonical(session.role);
+  return Boolean(canonical && INVOICE_READ_ROLES.has(canonical));
 }
-
 /**
  * Pure session evaluator — validates role, account status, and sessionRevokedAt
  * against Firebase ID token auth_time without touching browser globals or localStorage.
@@ -99,9 +107,8 @@ export function evaluateUserSession(params: {
     );
   }
 
-  const canAccessAdmin = ADMIN_ROLES.has(profile.role);
-  const canManageShop =
-    profile.role === "client" || profile.role === "super_admin";
+  const canAccessAdmin = normalizeRoleToCanonical(profile.role) === "super_admin";
+  const canManageShop = isShopOwnerRole(profile.role);
 
   return {
     uid: profile.uid,
@@ -157,11 +164,12 @@ export function assertShopAccess(
     throw new AdapterError("INVALID_INPUT", "A valid shopId is required.");
   }
 
-  if (session.role === "super_admin") {
+  const canonicalRole = normalizeRoleToCanonical(session.role);
+  if (canonicalRole === "super_admin") {
     return session;
   }
 
-  if (session.role === "sales_rep" || session.role === "delivery_lead") {
+  if (isCrossTenantReadRole(session.role)) {
     if (options.requireOwner) {
       throw new AdapterError(
         "FORBIDDEN",
@@ -178,7 +186,7 @@ export function assertShopAccess(
     );
   }
 
-  if (options.requireOwner && session.role !== "client") {
+  if (options.requireOwner && !isShopOwnerRole(session.role)) {
     throw new AdapterError(
       "FORBIDDEN",
       "Only the shop client owner can perform this action.",
@@ -211,7 +219,7 @@ export function assertAdminAccess(
     );
   }
 
-  if (options.superAdminOnly && session.role !== "super_admin") {
+  if (options.superAdminOnly && normalizeRoleToCanonical(session.role) !== "super_admin") {
     throw new AdapterError(
       "FORBIDDEN",
       "Super Admin privileges are required for this action.",
@@ -219,7 +227,8 @@ export function assertAdminAccess(
     );
   }
 
-  if (options.requireMrrWrite && !MRR_WRITE_ROLES.has(session.role)) {
+  const canonical = normalizeRoleToCanonical(session.role);
+  if (options.requireMrrWrite && (!canonical || !MRR_WRITE_ROLES.has(canonical))) {
     throw new AdapterError(
       "FORBIDDEN",
       "Finance or Super Admin privileges are required to mutate MRR or billing state.",
@@ -227,8 +236,8 @@ export function assertAdminAccess(
     );
   }
 
-  const isAuthorizedFinance = options.allowFinance && session.role === "finance";
-  if (!ADMIN_ROLES.has(session.role) && !isAuthorizedFinance) {
+  const isAuthorizedFinance = options.allowFinance && canonical === "finance";
+  if (canonical !== "super_admin" && !isAuthorizedFinance) {
     throw new AdapterError(
       "FORBIDDEN",
       "Platform administrator privileges are required to view global metrics.",

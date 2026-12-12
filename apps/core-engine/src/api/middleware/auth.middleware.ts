@@ -1,19 +1,23 @@
 import crypto from 'crypto';
 import { NextFunction, Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
+import {
+  isAcceptedRole,
+  isCrossTenantReadRole,
+  isShopOwnerRole,
+  normalizeRoleToCanonical,
+  type AcceptedRole,
+  type CanonicalRole,
+} from './rbac.generated';
 
-export type LoopRole =
-  | 'super_admin'
-  | 'sales_rep'
-  | 'delivery_lead'
-  | 'finance'
-  | 'client';
-
-export type CoreRole = LoopRole;
+export type LoopRole = CanonicalRole;
+export type CoreRole = AcceptedRole;
+export type { CanonicalRole };
 
 export interface CoreAuthContext {
   readonly uid: string;
   readonly role: CoreRole;
+  readonly canonicalRole: CanonicalRole;
   readonly shopId: string | null;
   readonly storeId: string | null;
 }
@@ -23,16 +27,8 @@ export interface CoreAuthenticatedRequest extends Request {
   rawBody?: Buffer;
 }
 
-const VALID_ROLES = new Set<CoreRole>([
-  'super_admin',
-  'sales_rep',
-  'delivery_lead',
-  'finance',
-  'client',
-]);
-
 export function normalizeToLoopRole(role: CoreRole): LoopRole {
-  return role;
+  return normalizeRoleToCanonical(role) ?? 'client';
 }
 
 export function signCoreAuthContext(
@@ -53,7 +49,6 @@ export function signCoreAuthContext(
     .digest('hex');
   return { encodedContext, signature };
 }
-
 export function timingSafeEqualStr(a: string, b: string): boolean {
   if (!a || !b) return false;
   const bufA = Buffer.from(a, 'utf8');
@@ -97,7 +92,12 @@ export function verifySignedCoreContext(
     };
 
     if (typeof parsed.uid !== 'string' || !parsed.uid.trim()) return null;
-    if (typeof parsed.role !== 'string' || !VALID_ROLES.has(parsed.role as CoreRole)) {
+    if (!isAcceptedRole(parsed.role)) {
+      return null;
+    }
+    const cleanRole = parsed.role.trim().toLowerCase() as CoreRole;
+    const canonicalRole = normalizeRoleToCanonical(cleanRole);
+    if (!canonicalRole) {
       return null;
     }
     if (typeof parsed.exp !== 'number' || parsed.exp * 1000 <= nowMs) {
@@ -115,7 +115,8 @@ export function verifySignedCoreContext(
 
     return Object.freeze({
       uid: parsed.uid.trim(),
-      role: parsed.role as CoreRole,
+      role: cleanRole,
+      canonicalRole,
       shopId,
       storeId,
     });
@@ -170,11 +171,22 @@ export function requireStoreAccess(
       return;
     }
 
-    if (ctx.role === 'super_admin') {
+    if (ctx.canonicalRole === 'super_admin') {
       next();
       return;
     }
 
+    if (isCrossTenantReadRole(ctx.role)) {
+      if (options.allowFranchiseRead && !options.requireOwner) {
+        next();
+        return;
+      }
+      res.status(403).json({
+        success: false,
+        error: `Role '${ctx.role}' is not authorized for store mutations.`,
+      });
+      return;
+    }
     const allowedStore = ctx.storeId || ctx.shopId;
     if (!allowedStore || allowedStore !== targetStoreId) {
       res.status(403).json({
@@ -184,7 +196,7 @@ export function requireStoreAccess(
       return;
     }
 
-    if (options.requireOwner && ctx.role !== 'client' && ctx.role !== 'finance') {
+    if (options.requireOwner && !isShopOwnerRole(ctx.role)) {
       res.status(403).json({
         success: false,
         error: 'Forbidden: authorized store role is required.',
@@ -227,7 +239,7 @@ export function requireProductStoreAccess(
         return;
       }
 
-      if (ctx.role === 'super_admin') {
+      if (ctx.canonicalRole === 'super_admin') {
         next();
         return;
       }
@@ -241,7 +253,7 @@ export function requireProductStoreAccess(
         return;
       }
 
-      if (options.requireOwner && ctx.role !== 'client') {
+      if (options.requireOwner && !isShopOwnerRole(ctx.role)) {
         res.status(403).json({
           success: false,
           error: 'Forbidden: shop owner (client) role is required.',

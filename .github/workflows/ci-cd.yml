@@ -42,6 +42,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r apps/ai-services/requirements.txt
 
+      - name: Verify Canonical RBAC Schema Sync
+        run: |
+          npm run rbac:check
+
       - name: Build TypeScript Core Engine
         run: |
           npm --prefix apps/core-engine run build

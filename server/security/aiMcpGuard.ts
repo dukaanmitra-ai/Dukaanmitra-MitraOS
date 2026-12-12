@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { getMcpToolAllowedRoles } from "../../services/adapters/rbac.generated";
 import type { MvpRole } from "../../services/adapters/types";
 import type { ServerAuthContext } from "./authContext";
 import { requireActiveUser, requireShopMembership } from "./authorization";
@@ -96,7 +97,7 @@ export const AI_TOOL_REGISTRY: Readonly<Record<string, RegisteredAiTool>> = Obje
   get_inventory_summary: {
     name: "get_inventory_summary",
     access: "read",
-    allowedRoles: new Set<MvpRole>(["client", "sales_rep", "delivery_lead", "finance", "super_admin"]),
+    allowedRoles: getMcpToolAllowedRoles("get_inventory_summary"),
     requiresHumanApproval: false,
     maxCallsPerMinute: 30,
     schema: z.object({ low_stock_only: z.boolean().optional().default(false) }).strict(),
@@ -104,7 +105,7 @@ export const AI_TOOL_REGISTRY: Readonly<Record<string, RegisteredAiTool>> = Obje
   detect_stockout_risk: {
     name: "detect_stockout_risk",
     access: "read",
-    allowedRoles: new Set<MvpRole>(["client", "sales_rep", "delivery_lead", "finance", "super_admin"]),
+    allowedRoles: getMcpToolAllowedRoles("detect_stockout_risk"),
     requiresHumanApproval: false,
     maxCallsPerMinute: 20,
     schema: z.object({}).strict(),
@@ -112,15 +113,28 @@ export const AI_TOOL_REGISTRY: Readonly<Record<string, RegisteredAiTool>> = Obje
   get_compliance_deadlines: {
     name: "get_compliance_deadlines",
     access: "read",
-    allowedRoles: new Set<MvpRole>(["client", "sales_rep", "delivery_lead", "finance", "super_admin"]),
+    allowedRoles: getMcpToolAllowedRoles("get_compliance_deadlines"),
     requiresHumanApproval: false,
     maxCallsPerMinute: 30,
     schema: z.object({ financial_year: z.string().regex(/^\d{4}-\d{2}$/).default("2026-27") }).strict(),
   },
+  reconcile_gstr2b: {
+    name: "reconcile_gstr2b",
+    access: "read",
+    allowedRoles: getMcpToolAllowedRoles("reconcile_gstr2b"),
+    requiresHumanApproval: false,
+    maxCallsPerMinute: 15,
+    schema: z
+      .object({
+        purchase_register: z.array(z.record(z.string(), z.unknown())),
+        gstr2b_records: z.array(z.record(z.string(), z.unknown())),
+      })
+      .strict(),
+  },
   create_purchase_order_draft: {
     name: "create_purchase_order_draft",
     access: "write",
-    allowedRoles: new Set<MvpRole>(["client", "delivery_lead", "finance", "super_admin"]),
+    allowedRoles: getMcpToolAllowedRoles("create_purchase_order_draft"),
     requiresHumanApproval: false,
     maxCallsPerMinute: 10,
     schema: z
@@ -145,7 +159,7 @@ export const AI_TOOL_REGISTRY: Readonly<Record<string, RegisteredAiTool>> = Obje
   approve_purchase_order: {
     name: "approve_purchase_order",
     access: "write",
-    allowedRoles: new Set<MvpRole>(["finance", "super_admin"]),
+    allowedRoles: getMcpToolAllowedRoles("approve_purchase_order"),
     requiresHumanApproval: true,
     maxCallsPerMinute: 10,
     schema: z
@@ -158,7 +172,7 @@ export const AI_TOOL_REGISTRY: Readonly<Record<string, RegisteredAiTool>> = Obje
   add_ledger_entry_proposal: {
     name: "add_ledger_entry_proposal",
     access: "write",
-    allowedRoles: new Set<MvpRole>(["owner", "staff", "super_admin"]),
+    allowedRoles: getMcpToolAllowedRoles("add_ledger_entry_proposal"),
     requiresHumanApproval: true,
     maxCallsPerMinute: 20,
     schema: z
@@ -214,9 +228,12 @@ export async function authorizeAndExecuteAiTool(params: {
 }): Promise<ToolExecutionDecision> {
   const active = requireActiveUser(params.authContext);
   const resolvedShopId = params.targetShopId?.trim() || active.shopId || "";
-  requireShopMembership(active, resolvedShopId);
-
   const tool = AI_TOOL_REGISTRY[params.toolName];
+  const allowCrossTenant =
+    tool?.access === "read" || params.toolName === "approve_purchase_order";
+  requireShopMembership(active, resolvedShopId, {
+    allowFranchiseRead: allowCrossTenant,
+  });
   if (!tool) {
     await recordSecurityAudit(
       {
