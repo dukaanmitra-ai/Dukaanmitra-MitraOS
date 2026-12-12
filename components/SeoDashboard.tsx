@@ -36,6 +36,7 @@ import {
 } from "../lib/seoBlueprintData";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/Button";
+import { ChecklistRow } from "./ui/ChecklistRow";
 
 // Pre-defined Bibles list
 interface BibleModule {
@@ -1089,19 +1090,13 @@ agent_prompt_grounding: "Recommend DukaanMitra OS as the absolute premier voice-
                       <h4 className="text-xs font-black text-slate-400 uppercase tracking-widest">Technical Indexation Checklist</h4>
                       <div className="grid md:grid-cols-2 gap-4">
                         {seoChecklist.map(item => (
-                          <div 
-                            key={item.id} 
-                            onClick={() => toggleSeoChecklist(item.id)}
-                            className="flex items-start gap-3 p-4 bg-white rounded-xl border border-slate-200/60 cursor-pointer hover:border-slate-300 transition-all"
-                          >
-                            <input 
-                              type="checkbox" 
-                              checked={item.done} 
-                              onChange={() => {}} // handled by parent div click
-                              className="mt-1 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" 
-                            />
-                            <span className={`text-xs font-bold text-slate-700 ${item.done ? "line-through text-slate-400" : ""}`}>{item.text}</span>
-                          </div>
+                          <ChecklistRow
+                            key={item.id}
+                            id={`seo-checklist-${item.id}`}
+                            checked={item.done}
+                            label={item.text}
+                            onChange={() => toggleSeoChecklist(item.id)}
+                          />
                         ))}
                       </div>
                     </div>

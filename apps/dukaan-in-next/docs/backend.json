@@ -27,7 +27,7 @@
         "photoURL": { "type": "string", "format": "uri" },
         "createdAt": { "type": "string", "format": "date-time" },
         "shopId": { "type": "string" },
-        "role": { "type": "string", "enum": ["owner", "staff", "franchise_admin", "super_admin"] },
+        "role": { "type": "string", "enum": ["super_admin", "sales_rep", "delivery_lead", "finance", "client"] },
         "status": { "type": "string", "enum": ["active", "pending", "suspended"] },
         "lastLogin": { "type": "string", "format": "date-time" }
       },

@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { Button } from "./Button";
 import { Input } from "./Input";
+import { StatusBanner } from "./StatusBanner";
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -232,17 +233,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
         </div>
 
         {/* Scrollable Container */}
-        <div className="max-h-[75vh] overflow-y-auto p-8 space-y-6">
-          {!firebaseConfigStatus.isConfigured && (
-            <div className="flex gap-3 bg-amber-50 border-2 border-amber-200 p-4 rounded-2xl text-amber-800 text-xs font-bold leading-relaxed">
-              <AlertCircle size={20} className="shrink-0 text-amber-600" />
+        <div className="max-h-[75vh] overflow-y-auto p-8">
+          <StatusBanner
+            variant="warning"
+            className="mb-6"
+            icon={<AlertCircle size={20} className="shrink-0 text-amber-600" aria-hidden="true" />}
+          >
+            {!firebaseConfigStatus.isConfigured && (
               <p>{firebaseConfigStatus.error}</p>
-            </div>
-          )}
+            )}
+          </StatusBanner>
+
           {/* Messages Alerts */}
-          {error && (
-            <div className="flex gap-3 bg-rose-50 border-2 border-rose-200 p-4 rounded-2xl text-rose-700 text-xs font-bold leading-relaxed">
-              <AlertCircle size={20} className="shrink-0 text-rose-500" />
+          <StatusBanner
+            variant="error"
+            className="mb-6"
+            icon={<AlertCircle size={20} className="shrink-0 text-rose-500" aria-hidden="true" />}
+          >
+            {error && (
               <div>
                 <p>{error}</p>
                 {error.includes("authorized") && (
@@ -254,15 +262,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                   </button>
                 )}
               </div>
-            </div>
-          )}
+            )}
+          </StatusBanner>
 
-          {successMessage && (
-            <div className="flex gap-3 bg-emerald-50 border-2 border-emerald-200 p-4 rounded-2xl text-emerald-700 text-xs font-bold items-center">
-              <CheckCircle size={20} className="shrink-0 text-emerald-500" />
-              <p>{successMessage}</p>
-            </div>
-          )}
+          <StatusBanner
+            variant="success"
+            className="mb-6"
+            icon={<CheckCircle size={20} className="shrink-0 text-emerald-500" aria-hidden="true" />}
+          >
+            {successMessage && <p>{successMessage}</p>}
+          </StatusBanner>
 
           {/* Core Sign in Forms */}
           {mode !== "instructions" && (
