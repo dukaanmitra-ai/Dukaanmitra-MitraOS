@@ -6,9 +6,12 @@ or optional n8n webhooks (bounded to <= 10 seconds timeout) with ticket_id idemp
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import threading
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -393,14 +396,35 @@ class ActionDispatcher:
             "tool": tool_name,
             "payload": structured_payload,
         }
+        raw_body = json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+            "Idempotency-Key": ticket_id,
+            "X-Tenant-Id": tenant_id,
+        }
+
+        webhook_secret = (
+            os.getenv("N8N_WEBHOOK_SECRET") or config.N8N_WEBHOOK_SECRET or ""
+        ).strip()
+        if webhook_secret:
+            ts = str(int(time.time()))
+            sig = hmac.new(
+                webhook_secret.encode("utf-8"),
+                f"{ts}.".encode("utf-8") + raw_body,
+                hashlib.sha256,
+            ).hexdigest()
+            headers["X-DukaanMitra-Signature"] = f"sha256={sig}"
+            headers["X-DukaanMitra-Timestamp"] = ts
+        elif config.is_production():
+            raise ActionDispatchError(
+                "N8N_WEBHOOK_SECRET is required for signed n8n webhook dispatch in production.",
+                error_type="webhook_signing_secret_missing",
+            )
+
         req = urllib.request.Request(
             webhook_url,
-            data=json.dumps(body, ensure_ascii=False, default=str).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "Idempotency-Key": ticket_id,
-                "X-Tenant-Id": tenant_id,
-            },
+            data=raw_body,
+            headers=headers,
             method="POST",
         )
         try:
