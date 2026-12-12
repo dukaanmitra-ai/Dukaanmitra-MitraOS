@@ -23,7 +23,7 @@ check("GitHub Actions CI/CD Workflow exists and is configured", () => {
   const file = path.join(ROOT, '.github', 'workflows', 'ci-cd.yml');
   if (!fs.existsSync(file)) throw new Error("ci-cd.yml not found");
   const content = fs.readFileSync(file, 'utf8');
-  if (!content.includes('actions/checkout@v4')) throw new Error("Missing checkout action");
+  if (!/actions\/checkout@[0-9a-f]{40}\b/.test(content)) throw new Error("Missing SHA-pinned checkout action");
   if (!content.includes('npm test')) throw new Error("Missing npm test execution");
 });
 

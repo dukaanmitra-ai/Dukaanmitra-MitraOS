@@ -30,7 +30,7 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3000
-      - DATABASE_URL=postgresql://dukaanmitra_admin:secure_prod_pass@postgres:5432/dukaanmitra_prod?schema=public
+      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL must be set in runtime environment}
       - OPENWA_URL=http://whatsapp-gateway:2785
       - AI_SERVICES_URL=http://ai-services:8000
     ports:
@@ -45,7 +45,7 @@ services:
     restart: always
     environment:
       - DUKAANMITRA_ENV=production
-      - APP_SECRET=prod_super_secret_key_change_in_vault
+      - APP_SECRET=${APP_SECRET:?APP_SECRET must be set in runtime environment}
       - DUKAANMITRA_DB=/data/dukaanmitra_prod.db
       - ALLOW_DEMO_OWNER=false
     volumes:
