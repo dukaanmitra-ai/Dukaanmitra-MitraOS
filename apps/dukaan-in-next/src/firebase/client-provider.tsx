@@ -30,7 +30,9 @@ export function FirebaseClientProvider({ children }: FirebaseClientProviderProps
       auth={firebaseServices.auth}
       firestore={firebaseServices.firestore}
     >
-      {!servicesAvailable && (
+      {servicesAvailable ? (
+        children
+      ) : (
         <div className="container py-8 max-w-4xl mx-auto">
             <Alert variant="destructive" className="border-2 shadow-lg">
                 <AlertCircle className="h-5 w-5" />
@@ -53,7 +55,6 @@ export function FirebaseClientProvider({ children }: FirebaseClientProviderProps
             </Alert>
         </div>
       )}
-      {children}
     </FirebaseProvider>
   );
 }

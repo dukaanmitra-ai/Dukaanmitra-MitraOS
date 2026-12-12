@@ -3,14 +3,65 @@ name: DukaanMitra Cloud-Native Deployment
 on:
   push:
     branches: [main]
+    paths:
+      - 'apps/core-engine/**'
+      - 'apps/ai-services/**'
+      - 'apps/whatsapp-gateway/**'
+      - 'packages/**'
+      - 'Dockerfile'
+      - 'render.yaml'
+      - '.github/workflows/deploy.yml'
+    tags:
+      - 'v*'
   pull_request:
     branches: [main]
+    paths:
+      - 'apps/core-engine/**'
+      - 'apps/ai-services/**'
+      - 'apps/whatsapp-gateway/**'
+      - 'packages/**'
+      - 'Dockerfile'
+      - 'render.yaml'
+      - '.github/workflows/deploy.yml'
 
 env:
-  NODE_VERSION: '20'
+  NODE_VERSION: '22'
   PYTHON_VERSION: '3.11'
 
 jobs:
+  # Detect changed deployment targets
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      render: ${{ steps.filter.outputs.render }}
+      docker: ${{ steps.filter.outputs.docker }}
+    steps:
+      - name: Checkout code
+        if: github.ref_type != 'tag'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed paths
+        id: filter
+        if: github.ref_type != 'tag'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            render:
+              - 'apps/core-engine/**'
+              - 'apps/ai-services/**'
+              - 'apps/whatsapp-gateway/**'
+              - 'packages/**'
+              - 'render.yaml'
+              - 'Dockerfile'
+            docker:
+              - 'Dockerfile'
+              - 'apps/core-engine/**'
+              - 'apps/ai-services/**'
+              - 'apps/whatsapp-gateway/**'
+              - 'packages/**'
+
   # Test and Build
   test-and-build:
     runs-on: ubuntu-latest
@@ -30,39 +81,15 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install Core Engine dependencies
-        run: |
-          cd apps/core-engine
-          npm ci
-
-      - name: Install MitraOS dependencies
-        run: |
-          cd apps/mitra-os-web
-          npm ci
-
-      - name: Install Dukaan.in dependencies
-        run: |
-          cd apps/dukaan-in-next
-          npm ci
+        run: npm --prefix apps/core-engine ci
 
       - name: Install Python dependencies
         run: |
           cd apps/ai-services
-          pip install -r requirements.txt
+          pip install -r requirements.txt pytest httpx
 
       - name: Build Core Engine
-        run: |
-          cd apps/core-engine
-          npm run build
-
-      - name: Build MitraOS
-        run: |
-          cd apps/mitra-os-web
-          npm run build
-
-      - name: Build Dukaan.in
-        run: |
-          cd apps/dukaan-in-next
-          npm run build
+        run: npm --prefix apps/core-engine run build
 
       - name: Run Python tests
         run: |
@@ -75,14 +102,15 @@ jobs:
           name: build-artifacts
           path: |
             apps/core-engine/dist
-            apps/mitra-os-web/dist
-            apps/dukaan-in-next/.next
 
   # Deploy to Render
   deploy-render:
-    needs: test-and-build
+    needs: [changes, test-and-build]
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.changes.outputs.render == 'true'
+    concurrency:
+      group: deploy-render-production
+      cancel-in-progress: false
 
     steps:
       - name: Checkout code
@@ -95,43 +123,40 @@ jobs:
           api-key: ${{ secrets.RENDER_API_KEY }}
           wait-for-success: true
 
-  # Deploy to Vercel (Frontend)
-  deploy-vercel:
-    needs: test-and-build
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Deploy MitraOS to Vercel
-        uses: amondnet/vercel-action@v25
-        with:
-          vercel-token: ${{ secrets.VERCEL_TOKEN }}
-          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
-          vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID_MITRAOS }}
-          vercel-args: '--prod'
-          working-directory: ./apps/mitra-os-web
-
-      - name: Deploy Dukaan.in to Vercel
-        uses: amondnet/vercel-action@v25
-        with:
-          vercel-token: ${{ secrets.VERCEL_TOKEN }}
-          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
-          vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID_DUKAANIN }}
-          vercel-args: '--prod'
-          working-directory: ./apps/dukaan-in-next
+  # Frontend Vercel deployments for dukaanmitra.in are consolidated exclusively
+  # in dukaanmitra-ai/Dukaanmitra.in and intentionally disabled in this repo.
 
   # Docker Build and Push
   docker-build:
-    needs: test-and-build
+    needs: [changes, test-and-build]
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    if: (github.ref == 'refs/heads/main' && needs.changes.outputs.docker == 'true') || startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: docker-build-ghcr
+      cancel-in-progress: false
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Compute GHCR image tags
+        id: docker_meta
+        shell: bash
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            {
+              echo "tags<<EOF"
+              echo "${IMAGE}:${GITHUB_REF_NAME}"
+              echo "${IMAGE}:${GITHUB_SHA}"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "tags=${IMAGE}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -149,8 +174,6 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
-          tags: |
-            ghcr.io/${{ github.repository }}:latest
-            ghcr.io/${{ github.repository }}:${{ github.sha }}
+          tags: ${{ steps.docker_meta.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

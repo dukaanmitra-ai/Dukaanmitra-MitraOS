@@ -1,0 +1,26 @@
+# Code Owners for dukaanmitra-ai/Dukaanmitra-MitraOS
+# Reviews from listed owners are required before merging into main.
+# Update team slugs (e.g., @dukaanmitra-ai/core-maintainers) once org teams are provisioned.
+
+# Default owner for everything in the repository
+* @1nsharma
+
+# GitHub governance, guardrails, and CI/CD workflows
+/.github/ @1nsharma
+/.github/workflows/ @1nsharma
+/lefthook.yml @1nsharma
+/scripts/guardrails/ @1nsharma
+
+# Application surfaces
+/apps/ @1nsharma
+/apps/core-engine/ @1nsharma
+/apps/ai-services/ @1nsharma
+/apps/dukaan-in-next/ @1nsharma
+/apps/mitra-os-web/ @1nsharma
+/apps/whatsapp-gateway/ @1nsharma
+
+# Shared packages, SDKs, server, and infrastructure
+/packages/ @1nsharma
+/sdks/ @1nsharma
+/server/ @1nsharma
+/infra/ @1nsharma
