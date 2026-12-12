@@ -23,7 +23,9 @@ check("GitHub Actions CI/CD Workflow exists and is configured", () => {
   const file = path.join(ROOT, '.github', 'workflows', 'ci-cd.yml');
   if (!fs.existsSync(file)) throw new Error("ci-cd.yml not found");
   const content = fs.readFileSync(file, 'utf8');
-  if (!content.includes('actions/checkout@v4')) throw new Error("Missing checkout action");
+  if (!content.includes('actions/checkout@v4') && !content.includes('reusable-')) {
+    throw new Error("Missing checkout action or reusable workflow reference");
+  }
   if (!content.includes('npm test')) throw new Error("Missing npm test execution");
 });
 

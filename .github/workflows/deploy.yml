@@ -35,7 +35,8 @@ jobs:
       - name: Install Python dependencies
         run: |
           cd apps/ai-services
-          pip install -r requirements.txt pytest httpx
+          python -m pip install --upgrade pip
+          pip install -r requirements-test.txt
 
       - name: Build Core Engine
         run: npm --prefix apps/core-engine run build

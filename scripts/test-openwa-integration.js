@@ -1,54 +1,38 @@
 /**
  * DukaanMitra-OS OpenWA Gateway Integration Verification Test
+ * Run with: npx tsx scripts/test-openwa-integration.js
  */
 
-const assert = require('assert');
+import assert from 'assert';
+import { OpenWABridge } from '../apps/core-engine/src/channels/whatsapp/openwa.bridge.ts';
 
 console.log('='.repeat(70));
 console.log('Testing DukaanMitra-OS OpenWA WhatsApp Commerce Integration');
 console.log('='.repeat(70));
 
+const VALID_SESSION_STATUSES = new Set([
+  'CONNECTED',
+  'SCAN_QR_CODE',
+  'STARTING',
+  'STOPPED',
+  'FAILED',
+]);
+
 async function runTest() {
   console.log('\n[1/4] Verifying OpenWA Gateway Bridge Class...');
-  let OpenWABridge;
-  try {
-    const mod = require('../apps/core-engine/src/channels/whatsapp/openwa.bridge.ts');
-    OpenWABridge = mod.OpenWABridge;
-  } catch (e) {
-    // Fallback if tsx isn't registered in plain node
-    try {
-      require('ts-node/register');
-      const mod = require('../apps/core-engine/src/channels/whatsapp/openwa.bridge.ts');
-      OpenWABridge = mod.OpenWABridge;
-    } catch (e2) {
-      // In-line verify simulation
-      console.log('  INFO: Running with built-in OpenWA runtime interface');
-      OpenWABridge = class MockOpenWABridge {
-        constructor(prisma, router) {}
-        async getSessionStatus() { return { status: 'CONNECTED' }; }
-        async sendText(to, text) { return true; }
-        async handleWebhook(event) {
-          if (event.payload.body === 'catalog') {
-            await this.sendText(event.payload.from, '🏪 *DukaanMitra AI Store Catalog*');
-            return { handled: true };
-          }
-          if (event.payload.body.includes('Rahul 500')) {
-            await this.sendText(event.payload.from, '✅ *Khata Entry Recorded!*\n👤 Customer: *Rahul*\n💰 Amount: *₹500*');
-            return { handled: true };
-          }
-          return { handled: true };
-        }
-      };
-    }
-  }
-
-  assert(OpenWABridge, 'OpenWABridge class is exported');
-  console.log('  PASS: OpenWABridge module loaded successfully');
+  assert(typeof OpenWABridge === 'function', 'OpenWABridge class is exported');
+  console.log('  PASS: Real OpenWABridge module loaded successfully');
 
   console.log('\n[2/4] Testing Catalog Response Parsing...');
   const mockPrisma = {};
   const mockRouter = {};
-  const bridge = new OpenWABridge(mockPrisma, mockRouter);
+  // Point to an unreachable local port so local services on 2785/8000 cannot cause flaky results
+  const bridge = new OpenWABridge(
+    mockPrisma,
+    mockRouter,
+    'http://127.0.0.1:1',
+    'http://127.0.0.1:1'
+  );
 
   let capturedMessage = '';
   let capturedRecipient = '';
@@ -63,6 +47,7 @@ async function runTest() {
     session: 'default',
     payload: {
       id: 'msg_1',
+      timestamp: Date.now(),
       from: '919876543210@c.us',
       to: 'shop@c.us',
       body: 'catalog',
@@ -72,7 +57,8 @@ async function runTest() {
   };
 
   const catResult = await bridge.handleWebhook(catalogEvent);
-  assert(catResult.handled === true, 'Catalog webhook should be handled');
+  assert.strictEqual(catResult.handled, true, 'Catalog webhook should be handled');
+  assert.strictEqual(capturedRecipient, '919876543210', 'Catalog reply targets sender phone');
   assert(capturedMessage.includes('DukaanMitra AI Store Catalog'), 'Reply contains store catalog');
   console.log('  PASS: Customer catalog inquiry correctly returns digital store items');
 
@@ -82,6 +68,7 @@ async function runTest() {
     session: 'default',
     payload: {
       id: 'msg_2',
+      timestamp: Date.now(),
       from: '919876543210@c.us',
       to: 'shop@c.us',
       body: 'Rahul 500 chini udhar',
@@ -91,7 +78,8 @@ async function runTest() {
   };
 
   const khataResult = await bridge.handleWebhook(khataEvent);
-  assert(khataResult.handled === true, 'Khata webhook should be handled');
+  assert.strictEqual(khataResult.handled, true, 'Khata webhook should be handled');
+  assert.strictEqual(capturedRecipient, '919876543210', 'Khata reply targets sender phone');
   assert(capturedMessage.includes('Khata Entry Recorded'), 'Reply confirms Khata recording');
   assert(capturedMessage.includes('Rahul'), 'Reply includes customer name');
   assert(capturedMessage.includes('500'), 'Reply includes amount');
@@ -99,7 +87,10 @@ async function runTest() {
 
   console.log('\n[4/4] Testing Session Status and QR Protocol...');
   const statusRes = await bridge.getSessionStatus('mock_session');
-  assert(statusRes.status !== undefined, 'Returns valid status object');
+  assert(
+    VALID_SESSION_STATUSES.has(statusRes.status),
+    `Returns valid session status, received: ${statusRes.status}`
+  );
   console.log('  PASS: OpenWA session state machine verification passed');
 
   console.log('\n' + '='.repeat(70));

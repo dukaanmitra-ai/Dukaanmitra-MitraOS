@@ -1,0 +1,84 @@
+name: Reusable Python Pytest Verification
+
+on:
+  workflow_call:
+    inputs:
+      python_version:
+        description: 'Python version to install'
+        required: false
+        type: string
+        default: '3.11'
+      working_directory:
+        description: 'Working directory for Python commands'
+        required: false
+        type: string
+        default: '.'
+      requirements_file:
+        description: 'Path to runtime requirements file (relative to working_directory)'
+        required: false
+        type: string
+        default: 'requirements.txt'
+      test_requirements_file:
+        description: 'Optional path to test requirements file (relative to working_directory)'
+        required: false
+        type: string
+        default: ''
+      cache_dependency_path:
+        description: 'Path to requirements file for pip cache (relative to repository root)'
+        required: false
+        type: string
+        default: 'requirements.txt'
+      extra_install_command:
+        description: 'Optional extra pip install command (executed in working_directory)'
+        required: false
+        type: string
+        default: ''
+      pytest_args:
+        description: 'Arguments passed to python -m pytest'
+        required: false
+        type: string
+        default: 'tests/ -v'
+
+permissions:
+  contents: read
+
+jobs:
+  python-pytest:
+    name: Python Pytest (${{ inputs.working_directory }})
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_directory }}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Python ${{ inputs.python_version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python_version }}
+          cache: 'pip'
+          cache-dependency-path: ${{ inputs.cache_dependency_path }}
+
+      - name: Install Python Dependencies
+        env:
+          REQ_FILE: ${{ inputs.requirements_file }}
+          TEST_REQ_FILE: ${{ inputs.test_requirements_file }}
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          if [ -n "$REQ_FILE" ] && [ -f "$REQ_FILE" ]; then
+            pip install -r "$REQ_FILE"
+          fi
+          if [ -n "$TEST_REQ_FILE" ] && [ -f "$TEST_REQ_FILE" ]; then
+            pip install -r "$TEST_REQ_FILE"
+          fi
+          python -c "import pytest" 2>/dev/null || pip install pytest
+
+      - name: Install Extra Dependencies
+        if: ${{ inputs.extra_install_command != '' }}
+        run: ${{ inputs.extra_install_command }}
+
+      - name: Run Pytest Suite
+        run: python -m pytest ${{ inputs.pytest_args }}

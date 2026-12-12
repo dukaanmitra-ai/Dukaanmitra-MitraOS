@@ -12,64 +12,65 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test-and-verify:
-    name: Monorepo Test & Verification Suite
-    runs-on: ubuntu-latest
+  root-and-openwa-verify:
+    name: Root Vitest & OpenWA Integration
+    uses: ./.github/workflows/reusable-node-verify.yml
+    with:
+      node_version: '22'
+      working_directory: '.'
+      cache_dependency_path: 'package-lock.json'
+      install_command: 'npm ci'
+      test_command: 'npm run test:root && npm run test:openwa'
 
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+  core-engine-verify:
+    name: Core Engine Build & Test
+    uses: ./.github/workflows/reusable-node-verify.yml
+    with:
+      node_version: '22'
+      working_directory: 'apps/core-engine'
+      cache_dependency_path: 'apps/core-engine/package-lock.json'
+      install_command: 'npm ci'
+      build_command: 'npm run build'
+      test_command: 'npm test'
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: 'npm'
+  mitra-os-web-verify:
+    name: MitraOS Web Vitest Suite
+    uses: ./.github/workflows/reusable-node-verify.yml
+    with:
+      node_version: '22'
+      working_directory: 'apps/mitra-os-web'
+      cache_dependency_path: 'apps/mitra-os-web/package-lock.json'
+      install_command: 'npm ci'
+      test_command: 'npm test'
 
-      - name: Setup Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-          cache: 'pip'
-          cache-dependency-path: apps/ai-services/requirements.txt
+  ai-services-pytest:
+    name: AI Services Python Pytest Suite
+    uses: ./.github/workflows/reusable-python-pytest.yml
+    with:
+      python_version: '3.11'
+      working_directory: 'apps/ai-services'
+      requirements_file: 'requirements.txt'
+      test_requirements_file: 'requirements-test.txt'
+      cache_dependency_path: 'apps/ai-services/requirements-test.txt'
+      pytest_args: 'tests/ -v'
 
-      - name: Install Core Engine & Workspace Dependencies
-        run: |
-          npm ci
-          npm --prefix apps/core-engine ci
-
-      - name: Install Python AI Dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r apps/ai-services/requirements.txt
-
-      - name: Build TypeScript Core Engine
-        run: |
-          npm --prefix apps/core-engine run build
-
-      - name: Run Unified Test Matrix (TypeScript & Python)
-        run: |
-          npm test
-
-      - name: Validate Deployment Configurations
-        run: |
-          node scripts/validate-deployments.js
-
-  docker-composition-check:
-    name: Docker & Multi-Service Composition Check
-    runs-on: ubuntu-latest
-    needs: test-and-verify
-
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Validate Docker Compose Configuration
-        run: |
-          docker compose config
-          docker compose -f docker-compose.yml config
-
-      - name: Build Unified Production Container
-        run: |
-          docker build -t dukaanmitra-os:latest .
+  deployment-validate:
+    name: Deployment & Docker Composition Check
+    needs:
+      - root-and-openwa-verify
+      - core-engine-verify
+      - mitra-os-web-verify
+      - ai-services-pytest
+    uses: ./.github/workflows/reusable-deployment-validate.yml
+    with:
+      node_version: '22'
+      validate_script: 'scripts/validate-deployments.js'
+      docker_compose_file: 'docker-compose.yml'
+      check_docker_compose: true
+      build_docker_image: true
+      docker_image_tag: 'dukaanmitra-os:latest'

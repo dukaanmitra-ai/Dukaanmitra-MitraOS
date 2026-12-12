@@ -1,0 +1,99 @@
+name: Reusable Node.js Verification
+
+on:
+  workflow_call:
+    inputs:
+      node_version:
+        description: 'Node.js version to install'
+        required: false
+        type: string
+        default: '20'
+      working_directory:
+        description: 'Working directory for npm commands'
+        required: false
+        type: string
+        default: '.'
+      enable_cache:
+        description: 'Enable actions/setup-node npm cache'
+        required: false
+        type: boolean
+        default: true
+      cache_dependency_path:
+        description: 'Path to package-lock.json for npm cache'
+        required: false
+        type: string
+        default: 'package-lock.json'
+      install_command:
+        description: 'Dependency installation command'
+        required: false
+        type: string
+        default: 'npm ci'
+      lint_command:
+        description: 'Optional lint command'
+        required: false
+        type: string
+        default: ''
+      typecheck_command:
+        description: 'Optional TypeScript typecheck command'
+        required: false
+        type: string
+        default: ''
+      build_command:
+        description: 'Optional build command'
+        required: false
+        type: string
+        default: ''
+      test_command:
+        description: 'Test command to execute'
+        required: false
+        type: string
+        default: 'npm test'
+
+permissions:
+  contents: read
+
+jobs:
+  node-verify:
+    name: Node.js Verification (${{ inputs.working_directory }})
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_directory }}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js (with npm cache)
+        if: ${{ inputs.enable_cache }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: 'npm'
+          cache-dependency-path: ${{ inputs.cache_dependency_path }}
+
+      - name: Setup Node.js (without cache)
+        if: ${{ !inputs.enable_cache }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - name: Install Dependencies
+        if: ${{ inputs.install_command != '' }}
+        run: ${{ inputs.install_command }}
+
+      - name: Run Lint
+        if: ${{ inputs.lint_command != '' }}
+        run: ${{ inputs.lint_command }}
+
+      - name: Run Typecheck
+        if: ${{ inputs.typecheck_command != '' }}
+        run: ${{ inputs.typecheck_command }}
+
+      - name: Run Build
+        if: ${{ inputs.build_command != '' }}
+        run: ${{ inputs.build_command }}
+
+      - name: Run Tests
+        if: ${{ inputs.test_command != '' }}
+        run: ${{ inputs.test_command }}

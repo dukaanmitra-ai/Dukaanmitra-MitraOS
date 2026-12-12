@@ -1,0 +1,63 @@
+name: Reusable Deployment Validation
+
+on:
+  workflow_call:
+    inputs:
+      node_version:
+        description: 'Node.js version for running validation scripts'
+        required: false
+        type: string
+        default: '22'
+      validate_script:
+        description: 'Path to Node.js deployment validation script'
+        required: false
+        type: string
+        default: 'scripts/validate-deployments.js'
+      docker_compose_file:
+        description: 'Path to Docker Compose file to validate'
+        required: false
+        type: string
+        default: 'docker-compose.yml'
+      check_docker_compose:
+        description: 'Whether to run docker compose config validation'
+        required: false
+        type: boolean
+        default: true
+      build_docker_image:
+        description: 'Whether to build the production Docker image'
+        required: false
+        type: boolean
+        default: false
+      docker_image_tag:
+        description: 'Tag for Docker image build check'
+        required: false
+        type: string
+        default: 'dukaanmitra-os:latest'
+
+permissions:
+  contents: read
+
+jobs:
+  deployment-validate:
+    name: Deployment Configuration & Docker Validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ inputs.node_version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+
+      - name: Run Deployment Validator
+        run: node ${{ inputs.validate_script }}
+
+      - name: Validate Docker Compose Configuration
+        if: ${{ inputs.check_docker_compose }}
+        run: docker compose -f ${{ inputs.docker_compose_file }} config
+
+      - name: Build Production Docker Image
+        if: ${{ inputs.build_docker_image }}
+        run: docker build -t ${{ inputs.docker_image_tag }} .

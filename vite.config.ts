@@ -26,7 +26,8 @@ export default defineConfig(({ mode }) => {
         globals: true,
         environment: 'jsdom',
         setupFiles: './src/test/setup.ts',
-        exclude: ['node_modules/**', 'dist/**', 'apps/**', 'packages/**'],
+        include: ['src/**/*.{test,spec}.{ts,tsx}', 'test.test.tsx'],
+        exclude: ['**/node_modules/**', '**/dist/**'],
       },
       // Security: Never inject GEMINI_API_KEY or server secrets into browser bundles.
       // All Gemini API calls must go through authenticated server-side /api/* endpoints.
