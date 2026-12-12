@@ -504,3 +504,10 @@ try:
     app.include_router(mcp_router)
 except Exception as _e:
     print(f"Warning: MCP Router could not be registered: {_e}")
+
+# Unified Hinglish Khata & Durable Historical Ledger Router (/api/v1/khata/*)
+try:
+    from khata.api import router as khata_router
+    app.include_router(khata_router)
+except Exception as _e:
+    print(f"Warning: Khata Ledger Router could not be registered: {_e}")

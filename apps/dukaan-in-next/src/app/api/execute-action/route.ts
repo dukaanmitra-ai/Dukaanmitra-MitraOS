@@ -113,10 +113,18 @@ export async function POST(request: NextRequest) {
 
     const targetShopId = validated.data.action!.payload!.shopId!;
 
-    // 2. Enforce strict tenant isolation & role check server-side
-    if (authCtx.role === 'franchise_admin') {
+    // 2. Enforce strict 5-tier RBAC & tenant isolation server-side
+    if (
+      authCtx.role === 'franchise_admin' ||
+      authCtx.role === 'developer' ||
+      authCtx.role === 'consumer'
+    ) {
       return NextResponse.json(
-        { success: false, message: 'Franchise admins cannot execute shop mutations.' },
+        {
+          success: false,
+          code: 'PERMISSION_DENIED',
+          message: `Role "${authCtx.role}" is not authorized to execute ledger mutations.`,
+        },
         { status: 403 },
       );
     }

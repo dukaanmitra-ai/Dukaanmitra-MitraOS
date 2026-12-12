@@ -10,6 +10,8 @@ export interface AuthoritativeUserDoc {
   role?: string;
   status?: string;
   shopId?: string | null;
+  consumerPhone?: string | null;
+  phone?: string | null;
   sessionRevokedAt?: unknown;
 }
 
@@ -24,6 +26,7 @@ export interface ServerAuthContext {
   readonly role: MvpRole;
   readonly status: "active" | "pending" | "suspended";
   readonly shopId: string | null;
+  readonly consumerPhone?: string | null;
   readonly authTimeMs: number;
   readonly sessionRevokedAtMs: number | null;
   readonly tokenClaims: Readonly<Record<string, unknown>>;
@@ -42,10 +45,15 @@ export interface AuthVerificationDeps {
 }
 
 const ALLOWED_ROLES = new Set<MvpRole>([
+  "super_admin",
+  "finance",
+  "operations",
+  "support",
+  "developer",
   "owner",
   "staff",
   "franchise_admin",
-  "super_admin",
+  "consumer",
 ]);
 
 function normalizeTimestampMs(value: unknown): number | null {
@@ -261,6 +269,12 @@ export async function verifyBearerAuthContext(
       ? profile.shopId.trim()
       : null;
 
+  const rawConsumerPhone =
+    (typeof profile.consumerPhone === "string" && profile.consumerPhone.trim()) ||
+    (typeof profile.phone === "string" && profile.phone.trim()) ||
+    (typeof decoded.phone_number === "string" && decoded.phone_number.trim()) ||
+    null;
+
   return Object.freeze({
     uid: decoded.uid,
     email:
@@ -272,6 +286,7 @@ export async function verifyBearerAuthContext(
     role,
     status,
     shopId,
+    consumerPhone: rawConsumerPhone,
     authTimeMs,
     sessionRevokedAtMs,
     tokenClaims: Object.freeze({ ...decoded }),

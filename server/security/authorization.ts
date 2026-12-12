@@ -8,8 +8,11 @@ export type PlatformPermission =
   | "shop:read"
   | "shop:update"
   | "shop:delete"
+  | "khata:parse"
   | "ledger:read"
   | "ledger:write"
+  | "ledger:history:read"
+  | "ledger:consumer:read"
   | "customer:read"
   | "customer:write"
   | "insights:read"
@@ -21,21 +24,84 @@ export type PlatformPermission =
   | "admin:metrics"
   | "admin:shops";
 
+/**
+ * 5-Tier RBAC + Legacy & Consumer Permission Matrix:
+ * - Tier 5: super_admin (global platform read/write/admin)
+ * - Tier 4: finance / owner (shop-scoped full financial & ledger read/write/approval)
+ * - Tier 3: operations (shop-scoped operational khata read/write) & franchise_admin (cross-shop read-only)
+ * - Tier 2: support / staff (shop-scoped khata read/write, no admin/billing/shop settings)
+ * - Tier 1: developer (shop-scoped read-only & parse preview; no ledger writes)
+ * - Consumer: consumer (self-scoped historical ledger read ONLY; no merchant reads or writes)
+ */
 const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPermission>>> = {
-  staff: new Set<PlatformPermission>([
+  consumer: new Set<PlatformPermission>([
+    "ledger:consumer:read",
+  ]),
+  developer: new Set<PlatformPermission>([
     "shop:read",
+    "khata:parse",
+    "ledger:read",
+    "ledger:history:read",
+    "customer:read",
+    "insights:read",
+    "ai:invoke",
+  ]),
+  support: new Set<PlatformPermission>([
+    "shop:read",
+    "khata:parse",
     "ledger:read",
     "ledger:write",
+    "ledger:history:read",
     "customer:read",
     "customer:write",
     "insights:read",
     "ai:invoke",
   ]),
+  staff: new Set<PlatformPermission>([
+    "shop:read",
+    "khata:parse",
+    "ledger:read",
+    "ledger:write",
+    "ledger:history:read",
+    "customer:read",
+    "customer:write",
+    "insights:read",
+    "ai:invoke",
+  ]),
+  operations: new Set<PlatformPermission>([
+    "shop:read",
+    "khata:parse",
+    "ledger:read",
+    "ledger:write",
+    "ledger:history:read",
+    "customer:read",
+    "customer:write",
+    "insights:read",
+    "ai:invoke",
+    "whatsapp:send",
+  ]),
+  finance: new Set<PlatformPermission>([
+    "shop:read",
+    "khata:parse",
+    "ledger:read",
+    "ledger:write",
+    "ledger:history:read",
+    "ledger:consumer:read",
+    "customer:read",
+    "customer:write",
+    "insights:read",
+    "ai:invoke",
+    "ai:approve_action",
+    "billing:manage",
+  ]),
   owner: new Set<PlatformPermission>([
     "shop:read",
     "shop:update",
+    "khata:parse",
     "ledger:read",
     "ledger:write",
+    "ledger:history:read",
+    "ledger:consumer:read",
     "customer:read",
     "customer:write",
     "insights:read",
@@ -47,7 +113,9 @@ const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPermission>
   ]),
   franchise_admin: new Set<PlatformPermission>([
     "shop:read",
+    "khata:parse",
     "ledger:read",
+    "ledger:history:read",
     "customer:read",
     "insights:read",
     "admin:metrics",
@@ -57,8 +125,11 @@ const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPermission>
     "shop:read",
     "shop:update",
     "shop:delete",
+    "khata:parse",
     "ledger:read",
     "ledger:write",
+    "ledger:history:read",
+    "ledger:consumer:read",
     "customer:read",
     "customer:write",
     "insights:read",
@@ -220,7 +291,9 @@ export function requirePermission(
   if (targetShopId !== undefined) {
     const isReadPermission =
       permission === "shop:read" ||
+      permission === "khata:parse" ||
       permission === "ledger:read" ||
+      permission === "ledger:history:read" ||
       permission === "customer:read" ||
       permission === "insights:read";
     requireShopMembership(active, targetShopId, {
@@ -229,6 +302,55 @@ export function requirePermission(
   }
 
   return active;
+}
+
+/**
+ * Enforces self-scoped consumer ledger access:
+ * - `consumer` role may ONLY read their own verified phone number's ledger history.
+ * - `super_admin`, `finance`, and `owner` may query a specified customerPhone.
+ */
+export function requireConsumerLedgerAccess(
+  ctx: ServerAuthContext | undefined | null,
+  requestedPhone?: string | null,
+): { authContext: ServerAuthContext; normalizedPhone: string } {
+  const active = requirePermission(ctx, "ledger:consumer:read");
+  const normalizeDigits = (val: string | null | undefined): string => {
+    const digits = (val ?? "").replace(/\D/g, "");
+    if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
+    if (digits.length === 11 && digits.startsWith("0")) return digits.slice(1);
+    return digits;
+  };
+
+  const requestedNormalized = normalizeDigits(requestedPhone);
+
+  if (active.role === "consumer") {
+    const verifiedPhone = normalizeDigits(active.consumerPhone);
+    if (!/^\d{10}$/.test(verifiedPhone)) {
+      throw new ServerSecurityError(
+        403,
+        "CONSUMER_PHONE_UNVERIFIED",
+        "A verified 10-digit consumer phone number is required to access your khata history.",
+      );
+    }
+    if (requestedNormalized && requestedNormalized !== verifiedPhone) {
+      throw new ServerSecurityError(
+        403,
+        "CONSUMER_SCOPE_DENIED",
+        "Consumers can only access their own historical ledger entries.",
+      );
+    }
+    return { authContext: active, normalizedPhone: verifiedPhone };
+  }
+
+  if (!/^\d{10}$/.test(requestedNormalized)) {
+    throw new ServerSecurityError(
+      400,
+      "INVALID_CUSTOMER_PHONE",
+      "A valid 10-digit customerPhone query parameter is required.",
+    );
+  }
+
+  return { authContext: active, normalizedPhone: requestedNormalized };
 }
 
 // ----------------------------------------------------------------------------

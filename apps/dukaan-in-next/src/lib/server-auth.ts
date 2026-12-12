@@ -2,12 +2,24 @@ import crypto from "crypto";
 import { getAuth } from "firebase-admin/auth";
 import { adminDb } from "@/lib/firebase-admin";
 
+export type NextRbacRole =
+  | "super_admin"
+  | "finance"
+  | "operations"
+  | "support"
+  | "developer"
+  | "owner"
+  | "staff"
+  | "franchise_admin"
+  | "consumer";
+
 export interface NextServerAuthContext {
   readonly uid: string;
   readonly email: string;
-  readonly role: "owner" | "staff" | "franchise_admin" | "super_admin";
+  readonly role: NextRbacRole;
   readonly status: "active" | "pending" | "suspended";
   readonly shopId: string | null;
+  readonly consumerPhone?: string | null;
   readonly authTimeMs: number;
 }
 
@@ -86,12 +98,19 @@ export async function verifyNextRequestAuth(
   const role = data.role;
   const status = data.status;
 
-  if (
-    role !== "owner" &&
-    role !== "staff" &&
-    role !== "franchise_admin" &&
-    role !== "super_admin"
-  ) {
+  const ALLOWED_NEXT_ROLES = new Set<NextRbacRole>([
+    "super_admin",
+    "finance",
+    "operations",
+    "support",
+    "developer",
+    "owner",
+    "staff",
+    "franchise_admin",
+    "consumer",
+  ]);
+
+  if (typeof role !== "string" || !ALLOWED_NEXT_ROLES.has(role as NextRbacRole)) {
     throw new NextAuthError(403, "INVALID_ROLE", "Account role is invalid.");
   }
 
@@ -119,12 +138,20 @@ export async function verifyNextRequestAuth(
       ? data.shopId.trim()
       : null;
 
+  const consumerPhone =
+    typeof data.consumerPhone === "string" && data.consumerPhone.trim().length > 0
+      ? data.consumerPhone.trim()
+      : typeof data.phone === "string" && data.phone.trim().length > 0
+        ? data.phone.trim()
+        : null;
+
   return Object.freeze({
     uid: decoded.uid,
     email: typeof decoded.email === "string" ? decoded.email : String(data.email ?? ""),
-    role,
+    role: role as NextRbacRole,
     status,
     shopId,
+    consumerPhone,
     authTimeMs,
   });
 }

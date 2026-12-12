@@ -21,10 +21,15 @@ import {
 } from "./types";
 
 const VALID_ROLES = new Set<MvpRole>([
+  "super_admin",
+  "finance",
+  "operations",
+  "support",
+  "developer",
   "owner",
   "staff",
   "franchise_admin",
-  "super_admin",
+  "consumer",
 ]);
 
 const VALID_USER_STATUSES = new Set<UserAccountStatus>([
@@ -63,6 +68,10 @@ const VALID_LEDGER_SOURCES = new Set<LedgerSource>([
   "manual",
   "app-ai",
   "whatsapp-ai",
+  "studio_web",
+  "desktop_exe",
+  "consumer_app",
+  "api",
 ]);
 
 let configuredPhoneNormalizationMode: PhoneNormalizationMode = "digits10";

@@ -5,7 +5,19 @@
  * Firestore collection paths or raw database field names.
  */
 
-export type MvpRole = "owner" | "staff" | "franchise_admin" | "super_admin";
+export type FiveTierRbacRole =
+  | "super_admin"
+  | "finance"
+  | "operations"
+  | "support"
+  | "developer";
+
+export type MvpRole =
+  | FiveTierRbacRole
+  | "owner"
+  | "staff"
+  | "franchise_admin"
+  | "consumer";
 
 export type LegacyUiRole = "merchant" | "superadmin";
 
@@ -45,7 +57,11 @@ export type LedgerSource =
   | "app"
   | "manual"
   | "app-ai"
-  | "whatsapp-ai";
+  | "whatsapp-ai"
+  | "studio_web"
+  | "desktop_exe"
+  | "consumer_app"
+  | "api";
 
 export type InsightType =
   | "SALES_DROP"
