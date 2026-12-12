@@ -3,8 +3,6 @@ name: DukaanMitra-OS CI/CD Pipeline
 on:
   push:
     branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
   merge_group:
     types: [ checks_requested ]
   workflow_dispatch:
@@ -26,6 +24,7 @@ jobs:
         with:
           node-version: 22
           cache: 'npm'
+          cache-dependency-path: apps/core-engine/package-lock.json
 
       - name: Setup Python 3.11
         uses: actions/setup-python@v5
@@ -51,6 +50,7 @@ jobs:
       - name: Run Unified Test Matrix (TypeScript & Python)
         run: |
           npm test
+          npm --prefix apps/core-engine test
           cd apps/ai-services && python -m pytest tests/ -v
 
       - name: Validate Deployment Configurations

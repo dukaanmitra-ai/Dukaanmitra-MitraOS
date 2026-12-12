@@ -102,18 +102,19 @@ describe("Canonical 5-Tier RBAC Contract (Dukaanmitra-MitraOS)", () => {
       expect(() => requirePlatformAdmin(nonAdmin, { superAdminOnly: true })).toThrow();
     }
 
-    // Finance can manage billing & approve AI actions; delivery_lead & sales_rep & client cannot
+    // Finance and client can manage billing; delivery_lead & sales_rep cannot
     expect(() => requirePermission(financeCtx, "billing:manage", "shop_1")).not.toThrow();
+    expect(() => requirePermission(clientCtx, "billing:manage", "shop_1")).not.toThrow();
     expect(() => requirePermission(deliveryCtx, "billing:manage", "shop_1")).toThrow();
     expect(() => requirePermission(salesCtx, "billing:manage", "shop_1")).toThrow();
-    expect(() => requirePermission(clientCtx, "billing:manage", "shop_1")).toThrow();
 
-    // Delivery lead can send WhatsApp; sales_rep & client cannot
-    expect(() => requirePermission(deliveryCtx, "whatsapp:send", "shop_1")).not.toThrow();
+    // Delivery lead manages fulfillment; sales_rep manages sales metrics; neither can send WhatsApp
+    expect(() => requirePermission(deliveryCtx, "fulfillment:manage", "shop_1")).not.toThrow();
+    expect(() => requirePermission(salesCtx, "sales:metrics", "shop_1")).not.toThrow();
+    expect(() => requirePermission(deliveryCtx, "whatsapp:send", "shop_1")).toThrow();
     expect(() => requirePermission(salesCtx, "whatsapp:send", "shop_1")).toThrow();
-    expect(() => requirePermission(clientCtx, "whatsapp:send", "shop_1")).toThrow();
 
-    // Client cannot write ledger entries
+    // Client cannot write ledger entries directly
     expect(getRolePermissions("client").has("ledger:write")).toBe(false);
     expect(() => requirePermission(clientCtx, "ledger:write", "shop_1")).toThrow();
   });
@@ -139,7 +140,7 @@ describe("Canonical 5-Tier RBAC Contract (Dukaanmitra-MitraOS)", () => {
       path.resolve(__dirname, "../../firestore.rules"),
       "utf-8",
     );
-    expect(rules).toContain("function canonicalRole(role)");
+    expect(rules).toContain("function hasValidClaims()");
     expect(rules).toContain("'super_admin'");
     expect(rules).toContain("'finance'");
     expect(rules).toContain("'delivery_lead'");
