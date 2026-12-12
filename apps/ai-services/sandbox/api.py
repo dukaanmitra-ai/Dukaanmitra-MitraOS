@@ -4,10 +4,12 @@ Exposes the controlled 7-step Agent Execution Lifecycle and Policy Gates.
 """
 
 import json
+import os
 import sqlite3
 import uuid
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from pydantic import BaseModel, Field
 from superintelligence import (
     AuthContext,
     SecurityPolicyException,
@@ -585,3 +587,89 @@ def list_audit(
         )
     finally:
         conn.close()
+
+
+class CopilotGenerateRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=4000)
+    systemInstruction: str = Field(default="", max_length=16000)
+    shopId: Optional[str] = None
+    channel: str = Field(default="mitra-os-desktop", max_length=64)
+    model: Optional[str] = None
+
+
+class CopilotGenerateResponse(BaseModel):
+    text: str
+    provider: str
+    model: str
+    max_unapproved_spending: int = config.MAX_UNAPPROVED_SPENDING
+
+
+@router.post("/api/v1/ai/copilot/generate", response_model=CopilotGenerateResponse)
+def copilot_generate(
+    req: CopilotGenerateRequest,
+    auth_ctx: AuthContext = Depends(get_sandbox_auth),
+):
+    """
+    Unified Groq Llama-3.3-70b copilot endpoint for MitraOS desktop & web surfaces.
+    Enforces tenant membership, 5-tier RBAC, MAX_UNAPPROVED_SPENDING=0, and audit logging.
+    """
+    conn = store.get_connection()
+    try:
+        try:
+            tenant_id = verify_shop_membership(conn, auth_ctx, req.shopId)
+        except SecurityPolicyException as spe:
+            raise HTTPException(status_code=spe.code, detail=spe.message)
+
+        role = (auth_ctx.role or "").strip().lower()
+        if role not in ("super_admin", "finance", "operations", "support", "developer", "owner", "manager", "staff", "operator"):
+            raise HTTPException(status_code=403, detail=f"Role '{auth_ctx.role}' is not authorized to invoke AI copilot.")
+
+        guardrail_instruction = (
+            f"{req.systemInstruction}\n"
+            f"[SECURITY_GUARDRAIL]: MAX_UNAPPROVED_SPENDING={config.MAX_UNAPPROVED_SPENDING}. "
+            "Never execute or claim to execute financial transfers without explicit human approval."
+        ).strip()
+
+        try:
+            model = get_model()
+            text = model.generate(req.prompt, system_instruction=guardrail_instruction)
+            provider_name = os.getenv("MODEL_PROVIDER", config.MODEL_PROVIDER).strip().lower()
+            model_name = getattr(model, "model_name", config.GROQ_MODEL)
+        except ModelProviderError as mpe:
+            raise HTTPException(
+                status_code=mpe.status_code,
+                detail=f"Model provider '{mpe.provider}' error: {mpe.message}",
+            )
+
+        try:
+            store.init_sandbox_db(conn)
+            store.record_audit_event(
+                conn,
+                tenant_id=tenant_id,
+                run_id=f"copilot_{uuid.uuid4().hex[:10]}",
+                actor_id=auth_ctx.user_id,
+                actor_type="human",
+                event_type="ai.copilot.generate",
+                action="copilot.generate",
+                status="COMPLETED",
+                payload={
+                    "channel": req.channel,
+                    "provider": provider_name,
+                    "model": model_name,
+                    "role": role,
+                },
+                reasoning=[f"Copilot generated response via {provider_name}/{model_name}"],
+            )
+            conn.commit()
+        except sqlite3.Error:
+            conn.rollback()
+
+        return CopilotGenerateResponse(
+            text=text,
+            provider=provider_name,
+            model=model_name,
+            max_unapproved_spending=config.MAX_UNAPPROVED_SPENDING,
+        )
+    finally:
+        conn.close()
+

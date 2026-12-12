@@ -42,6 +42,18 @@ import {
   type OnboardingStoreAdapter,
 } from "./security/shopOnboarding";
 import { ServerSecurityError } from "./security/firebaseAdmin";
+import {
+  generateWithGroqAdapter,
+  resolveGroqConfig,
+} from "./ai/groqAdapter";
+import { computeTemporalForecast } from "./services/mrrForecast";
+import {
+  assertN8nRoleAuthorized,
+  assertZeroUnapprovedSpending,
+  dispatchSignedN8nEvent,
+  N8N_EVENT_TYPES,
+  verifyN8nWebhookSignature,
+} from "./security/n8nBridge";
 
 export interface ApiRouterDeps {
   authDeps?: AuthVerificationDeps;
@@ -49,6 +61,8 @@ export interface ApiRouterDeps {
   paymentGateway?: PaymentGatewayClient;
   paymentPersistence?: PaymentPersistenceAdapter;
   webhookSecret?: string;
+  n8nWebhookSecret?: string;
+  n8nWebhookBaseUrl?: string;
   auditSink?: AuditSink;
   allowedOrigins?: Set<string>;
   rateLimiter?: InMemoryRateLimiter;
@@ -86,6 +100,22 @@ async function defaultGenerateCopilotText(params: {
   authorization?: string;
   channel?: string;
 }): Promise<string> {
+  const groqCfg = resolveGroqConfig(process.env);
+
+  // Direct Groq Llama-3.3-70b execution when explicitly selected via AI_PROVIDER=groq
+  if (
+    (process.env.AI_PROVIDER || process.env.MODEL_PROVIDER || "")
+      .trim()
+      .toLowerCase() === "groq"
+  ) {
+    const result = await generateWithGroqAdapter({
+      prompt: params.prompt,
+      systemInstruction: params.systemInstruction,
+      timeoutMs: AI_TIMEOUT_MS,
+    });
+    return result.text;
+  }
+
   const aiServiceUrl = (
     process.env.AI_SERVICE_URL || "http://127.0.0.1:8000"
   ).replace(/\/+$/, "");
@@ -112,6 +142,7 @@ async function defaultGenerateCopilotText(params: {
           systemInstruction: params.systemInstruction,
           shopId: params.shopId,
           channel: params.channel || "mitra-os-desktop",
+          model: groqCfg.primaryModel,
         }),
         signal: controller.signal,
       }),
@@ -145,6 +176,23 @@ async function defaultGenerateCopilotText(params: {
       );
     }
     return text;
+  } catch (upstreamError) {
+    // Fail closed on auth errors; otherwise fall back to direct Groq Llama-3.3-70b if configured
+    if (
+      upstreamError instanceof ServerSecurityError &&
+      upstreamError.code === "AI_AUTHORIZATION_FAILED"
+    ) {
+      throw upstreamError;
+    }
+    if (groqCfg.apiKey) {
+      const fallbackResult = await generateWithGroqAdapter({
+        prompt: params.prompt,
+        systemInstruction: params.systemInstruction,
+        timeoutMs: AI_TIMEOUT_MS,
+      });
+      return fallbackResult.text;
+    }
+    throw upstreamError;
   } finally {
     clearTimeout(timeoutHandle);
   }
@@ -188,6 +236,41 @@ const AiToolBodySchema = z
     shopId: z.string().trim().min(2).max(128).optional(),
     toolName: z.string().trim().min(2).max(80),
     arguments: z.record(z.string(), z.unknown()).optional().default({}),
+  })
+  .strict();
+
+const ForecastTransactionSchema = z.object({
+  amount: z.number().finite(),
+  date: z.string().optional(),
+  type: z.enum(["sale", "udhaar", "payment"]).optional().default("sale"),
+  customerName: z.string().optional(),
+  items: z.string().optional(),
+});
+
+const ForecastBodySchema = z
+  .object({
+    shopId: z.string().trim().min(2).max(128),
+    horizonDays: z.number().int().min(1).max(30).optional().default(7),
+    transactions: z.array(ForecastTransactionSchema).max(5000),
+  })
+  .strict();
+
+const N8nDispatchBodySchema = z
+  .object({
+    shopId: z.string().trim().min(2).max(128),
+    eventType: z.enum(N8N_EVENT_TYPES),
+    payload: z.record(z.string(), z.unknown()).optional().default({}),
+  })
+  .strict();
+
+const N8nCallbackBodySchema = z
+  .object({
+    eventType: z.enum(N8N_EVENT_TYPES),
+    shopId: z.string().trim().min(2).max(128),
+    actorId: z.string().trim().min(1).max(128).optional().default("n8n-worker"),
+    actorRole: z.string().trim().min(2).max(64),
+    workflowId: z.string().trim().min(1).max(128).optional(),
+    payload: z.record(z.string(), z.unknown()).optional().default({}),
   })
   .strict();
 
@@ -643,6 +726,180 @@ export function mountHardenedApiRoutes(
         });
 
         return res.status(200).json(decision);
+      } catch (error) {
+        return sendSafeError(res, error);
+      }
+    },
+  );
+
+  // --------------------------------------------------------------------------
+  // 6. Transaction-Backed MRR & Temporal Revenue Forecasting Endpoint
+  // --------------------------------------------------------------------------
+  app.post(
+    "/api/ai/forecast",
+    authenticateRequest({ deps: deps.authDeps }),
+    aiRateLimit,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const parsed = ForecastBodySchema.safeParse(req.body);
+        if (!parsed.success) {
+          throw new ServerSecurityError(
+            400,
+            "INVALID_INPUT",
+            "Invalid forecast request payload.",
+          );
+        }
+
+        const ctx = requirePermission(
+          req.authContext,
+          "insights:read",
+          parsed.data.shopId,
+        );
+
+        const forecast = computeTemporalForecast(
+          parsed.data.transactions,
+          parsed.data.horizonDays,
+        );
+
+        await recordSecurityAudit(
+          {
+            actorId: ctx.uid,
+            actorRole: ctx.role,
+            action: "ai:temporal_forecast",
+            targetType: "shop",
+            shopId: parsed.data.shopId,
+            outcome: "ALLOW",
+            metadata: {
+              dataPoints: forecast.data_points,
+              projectedMrr: forecast.projected_mrr,
+            },
+          },
+          deps.auditSink,
+        );
+
+        return res.status(200).json(forecast);
+      } catch (error) {
+        return sendSafeError(res, error);
+      }
+    },
+  );
+
+  // --------------------------------------------------------------------------
+  // 7. HMAC-Signed n8n Automation Bridge (5-tier RBAC + Audit Logging)
+  // --------------------------------------------------------------------------
+  app.post(
+    "/api/webhooks/n8n/dispatch",
+    authenticateRequest({ deps: deps.authDeps }),
+    aiRateLimit,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const parsed = N8nDispatchBodySchema.safeParse(req.body);
+        if (!parsed.success) {
+          throw new ServerSecurityError(
+            400,
+            "INVALID_INPUT",
+            "Invalid n8n dispatch payload.",
+          );
+        }
+
+        const ctx = requireShopMembership(req.authContext, parsed.data.shopId);
+
+        const result = await dispatchSignedN8nEvent({
+          eventType: parsed.data.eventType,
+          shopId: parsed.data.shopId,
+          actorId: ctx.uid,
+          actorRole: ctx.role,
+          payload: parsed.data.payload,
+          idempotencyKey: req.header("Idempotency-Key") ?? undefined,
+          n8nBaseUrl: deps.n8nWebhookBaseUrl,
+          webhookSecret: deps.n8nWebhookSecret,
+        });
+
+        await recordSecurityAudit(
+          {
+            actorId: ctx.uid,
+            actorRole: ctx.role,
+            action: `n8n:dispatch:${parsed.data.eventType}`,
+            targetType: "shop",
+            shopId: parsed.data.shopId,
+            outcome: "ALLOW",
+            metadata: {
+              webhookUrl: result.webhookUrl,
+              httpStatus: result.httpStatus,
+            },
+          },
+          deps.auditSink,
+        );
+
+        return res.status(200).json({
+          status: "dispatched",
+          eventType: parsed.data.eventType,
+          shopId: parsed.data.shopId,
+          httpStatus: result.httpStatus,
+          response: result.response,
+        });
+      } catch (error) {
+        return sendSafeError(res, error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/webhooks/n8n/callback",
+    createRateLimitMiddleware(
+      { keyPrefix: "n8n_callback", windowMs: 60_000, maxRequests: 60 },
+      rateLimiter,
+    ),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const rawBody =
+          req.rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}));
+        const secret = (
+          deps.n8nWebhookSecret ||
+          process.env.N8N_WEBHOOK_SECRET ||
+          ""
+        ).trim();
+
+        verifyN8nWebhookSignature({
+          rawBody,
+          signatureHeader: req.header("x-dukaanmitra-signature") ?? undefined,
+          timestampHeader: req.header("x-dukaanmitra-timestamp") ?? undefined,
+          secret,
+        });
+
+        const parsed = N8nCallbackBodySchema.safeParse(req.body);
+        if (!parsed.success) {
+          throw new ServerSecurityError(
+            400,
+            "INVALID_INPUT",
+            "Invalid n8n callback payload.",
+          );
+        }
+
+        assertN8nRoleAuthorized(parsed.data.actorRole, parsed.data.eventType);
+        assertZeroUnapprovedSpending(parsed.data.payload, false);
+
+        await recordSecurityAudit(
+          {
+            actorId: parsed.data.actorId,
+            actorRole: parsed.data.actorRole,
+            action: `n8n:callback:${parsed.data.eventType}`,
+            targetType: "shop",
+            shopId: parsed.data.shopId,
+            outcome: "ALLOW",
+            metadata: {
+              workflowId: parsed.data.workflowId ?? "unknown",
+            },
+          },
+          deps.auditSink,
+        );
+
+        return res.status(200).json({
+          status: "accepted",
+          verified: true,
+          eventType: parsed.data.eventType,
+          shopId: parsed.data.shopId,
+        });
       } catch (error) {
         return sendSafeError(res, error);
       }
