@@ -658,7 +658,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
                           className={cn(
                             "w-3 h-3 rounded-full",
                             res.status.includes("Low")
-                              ? "bg-orange-500 animate-pulse"
+                              ? "bg-orange-500 ring-2 ring-orange-500/30"
                               : res.status.includes("Out")
                                 ? "bg-rose-500"
                                 : "bg-emerald-500",
@@ -689,7 +689,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
                   ))
                 ) : (
                   <div className="h-full flex flex-col items-center justify-center opacity-30 gap-3 grayscale">
-                    <div className="text-6xl animate-bounce">📦</div>
+                    <div className="text-6xl" aria-hidden="true">📦</div>
                     <p className="text-xs font-black uppercase tracking-widest text-center">
                       Ready to process visual data.
                       <br />

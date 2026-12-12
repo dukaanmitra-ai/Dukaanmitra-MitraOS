@@ -137,14 +137,37 @@ h3 {
   z-index: 100;
 }
 .marquee {
-  animation: scroll 20s linear infinite;
+  animation: scroll 4.5s ease-out 1;
+}
+.marquee:hover,
+.marquee:focus-within {
+  animation-play-state: paused;
 }
 @keyframes scroll {
   0% {
-    transform: translateX(100%);
+    transform: translateX(12%);
   }
   100% {
-    transform: translateX(-100%);
+    transform: translateX(0%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .marquee {
+    animation: none !important;
+    transform: none !important;
   }
 }
 
