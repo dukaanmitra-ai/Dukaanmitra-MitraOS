@@ -7,7 +7,7 @@ import json
 from typing import Dict, Any, List
 import urllib.request
 import urllib.error
-from .base import BaseAIModel
+from .base import BaseAIModel, ModelProviderError
 from ..config import config
 
 class OllamaModel(BaseAIModel):
@@ -23,19 +23,54 @@ class OllamaModel(BaseAIModel):
             "system": system_instruction,
             "stream": False
         }
-        
+
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json"}
         )
-        
+
         try:
             with urllib.request.urlopen(req, timeout=30) as response:
                 result = json.loads(response.read().decode("utf-8"))
-                return result.get("response", "")
+        except urllib.error.HTTPError as e:
+            status_code = 503 if e.code in (503, 504) else 502
+            raise ModelProviderError(
+                provider="ollama",
+                message=f"Ollama HTTP error {e.code} from {self.base_url}: {e}",
+                status_code=status_code,
+                cause=e,
+            ) from e
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise ModelProviderError(
+                provider="ollama",
+                message=f"Error contacting Ollama ({self.base_url}): {e}",
+                status_code=503,
+                cause=e,
+            ) from e
+        except (json.JSONDecodeError, ValueError) as e:
+            raise ModelProviderError(
+                provider="ollama",
+                message=f"Failed to parse Ollama response JSON: {e}",
+                status_code=502,
+                cause=e,
+            ) from e
         except Exception as e:
-            return f"[OLLAMA_FALLBACK] Error contacting Ollama ({self.base_url}): {str(e)}"
+            raise ModelProviderError(
+                provider="ollama",
+                message=f"Unexpected Ollama provider error: {e}",
+                status_code=502,
+                cause=e,
+            ) from e
+
+        text = result.get("response") if isinstance(result, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            raise ModelProviderError(
+                provider="ollama",
+                message=f"Ollama ({self.model_name}) returned an empty or malformed response.",
+                status_code=502,
+            )
+        return text
 
     def generate_recommendation(
         self,
