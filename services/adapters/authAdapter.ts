@@ -84,7 +84,7 @@ export function evaluateUserSession(params: {
     );
   }
 
-  const canAccessAdmin = isPlatformAdminRole(profile.role);
+  const canAccessAdmin = normalizeRoleToCanonical(profile.role) === "super_admin";
   const canManageShop = isShopOwnerRole(profile.role);
 
   return {
@@ -150,10 +150,9 @@ export function assertShopAccess(
     if (options.requireOwner) {
       throw new AdapterError(
         "FORBIDDEN",
-        "Only the shop owner or super admin can modify shop configuration.",
+        "Only the shop client owner or super admin can modify shop configuration.",
       );
     }
-    return session;
   }
 
   if (!session.shopId || session.shopId !== cleanTarget) {
@@ -167,7 +166,7 @@ export function assertShopAccess(
   if (options.requireOwner && !isShopOwnerRole(session.role)) {
     throw new AdapterError(
       "FORBIDDEN",
-      "Only the shop owner can perform this action.",
+      "Only the shop client owner can perform this action.",
       { details: { role: session.role } },
     );
   }
@@ -176,12 +175,12 @@ export function assertShopAccess(
 }
 
 /**
- * Enforces global platform admin authorization (`super_admin` or `franchise_admin`).
+ * Enforces global platform admin authorization (`super_admin` or `finance`).
  * Ordinary shop `owner` or `staff` accounts are rejected with FORBIDDEN.
  */
 export function assertAdminAccess(
   session: AuthSession | null | undefined,
-  options: { superAdminOnly?: boolean } = {},
+  options: { superAdminOnly?: boolean; allowFinance?: boolean } = {},
 ): AuthSession {
   if (!session) {
     throw new AdapterError(
@@ -205,7 +204,9 @@ export function assertAdminAccess(
     );
   }
 
-  if (!isPlatformAdminRole(session.role)) {
+  const canonical = normalizeRoleToCanonical(session.role);
+  const isAuthorizedFinance = options.allowFinance && canonical === "finance";
+  if (canonical !== "super_admin" && !isAuthorizedFinance) {
     throw new AdapterError(
       "FORBIDDEN",
       "Platform administrator privileges are required to view global metrics.",

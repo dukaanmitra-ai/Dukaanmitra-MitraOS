@@ -382,77 +382,64 @@ APPROVER_ROLES: FrozenSet[str] = ${pyFrozenSet(approverRoles)}
 }
 
 function generateFirestoreHelperBlock(schema, sha256) {
-  const aliases = Object.entries(schema.legacyRoleAliases);
-  const ternaryChain = aliases
-    .map(([alias, target]) => `        role == '${alias}' ? '${target}' :`)
-    .join("\n");
   const canonicalCheck = schema.canonicalRoles.map((r) => `'${r}'`).join(", ");
-  const shopMemberList = schema.firestore.shopMemberRoles.map((r) => `'${r}'`).join(", ");
-  const shopOwnerList = schema.firestore.shopOwnerRoles.map((r) => `'${r}'`).join(", ");
   const platformAdminList = schema.platformAdminRoles.map((r) => `'${r}'`).join(", ");
   const defaultRole = schema.defaultSelfRegistrationRole;
 
   return `${FIRESTORE_BEGIN_MARKER}
     // Schema v${schema.version} (sha256:${sha256})
     function canonicalRole(role) {
-      return (
-${ternaryChain}
-        (role in [${canonicalCheck}] ? role : '')
-      );
+      return (role in [${canonicalCheck}] ? role : '');
+    }
+
+    function hasValidClaims() {
+      return isAuthenticated() &&
+        request.auth.token.tierVersion == 1 &&
+        request.auth.token.status == 'active' &&
+        request.auth.token.role in [${canonicalCheck}];
+    }
+
+    function hasRole(role) {
+      return hasValidClaims() && canonicalRole(request.auth.token.role) == role;
     }
 
     function isSuperAdmin() {
-      return userDocExists() &&
-        isActiveUser(getUserProfile()) &&
-        canonicalRole(getUserProfile().role) == 'super_admin';
+      return hasRole('super_admin');
     }
 
     function isFinance() {
-      return userDocExists() &&
-        isActiveUser(getUserProfile()) &&
-        canonicalRole(getUserProfile().role) == 'finance';
+      return hasRole('finance');
     }
 
     function isSalesRep() {
-      return userDocExists() &&
-        isActiveUser(getUserProfile()) &&
-        canonicalRole(getUserProfile().role) == 'sales_rep';
+      return hasRole('sales_rep');
     }
 
     function isDeliveryLead() {
-      return userDocExists() &&
-        isActiveUser(getUserProfile()) &&
-        canonicalRole(getUserProfile().role) == 'delivery_lead';
+      return hasRole('delivery_lead');
     }
 
-    function isFranchiseAdmin() {
-      return userDocExists() &&
-        isActiveUser(getUserProfile()) &&
-        (getUserProfile().role == 'franchise_admin' || canonicalRole(getUserProfile().role) == 'sales_rep');
+    function isClient() {
+      return hasRole('client');
+    }
+
+    function canApproveLedger() {
+      return isSuperAdmin() || isFinance();
     }
 
     function isPlatformAdmin() {
-      return userDocExists() &&
-        isActiveUser(getUserProfile()) &&
-        canonicalRole(getUserProfile().role) in [${platformAdminList}];
+      return hasValidClaims() &&
+        canonicalRole(request.auth.token.role) in [${platformAdminList}];
     }
 
-    function isShopMember(shopId) {
-      return userDocExists() &&
-        isActiveUser(getUserProfile()) &&
-        getUserProfile().shopId is string &&
-        getUserProfile().shopId == shopId &&
-        getUserProfile().role in [${shopMemberList}];
+    function isSelf(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
     }
 
-    function isShopOwner(shopId) {
-      return userDocExists() &&
-        isActiveUser(getUserProfile()) &&
-        getUserProfile().shopId is string &&
-        getUserProfile().shopId == shopId &&
-        getUserProfile().role in [${shopOwnerList}] &&
-        exists(/databases/$(database)/documents/shops/$(shopId)) &&
-        get(/databases/$(database)/documents/shops/$(shopId)).data.owner_id == request.auth.uid;
+    function belongsToTenant(shopId) {
+      return hasValidClaims() &&
+        request.auth.token.tenantId is string &&
+        request.auth.token.tenantId == shopId;
     }
 
     function isValidSelfRegistrationRole(role) {

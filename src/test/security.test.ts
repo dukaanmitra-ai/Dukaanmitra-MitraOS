@@ -1,7 +1,9 @@
 import crypto from "crypto";
 import fs from "fs";
 import http from "http";
+import { createRequire } from "module";
 import path from "path";
+import vm from "vm";
 import type { AddressInfo } from "net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DecodedIdToken } from "firebase-admin/auth";
@@ -19,7 +21,13 @@ import {
   requireShopOwner,
 } from "../../server/security/authorization";
 import { authorizeAndExecuteAiTool } from "../../server/security/aiMcpGuard";
-import { InMemoryRateLimiter } from "../../server/security/guards";
+import { createInMemoryApprovalStore } from "../../server/security/approvalStore";
+import { InMemoryRateLimiter, type AuditRecordInput } from "../../server/security/guards";
+import {
+  createDefaultAiToolExecutor,
+  createMcpProxyClient,
+  signMcpContext,
+} from "../../server/security/mcpProxyExecutor";
 import type {
   PaymentGatewayClient,
   PaymentPersistenceAdapter,
@@ -183,7 +191,7 @@ function createInMemoryOnboardingStore(): {
       const shopId = generateShopId();
       const provisioned: ProvisionedShopResult = {
         shopId,
-        role: "owner",
+        role: "client",
         alreadyProvisioned: false,
         shop: {
           id: shopId,
@@ -221,13 +229,13 @@ describe("Phase 3 Security Verification Matrix (18 Mandatory Scenarios)", () => 
         tok_super_admin: { uid: "uid_super", email: "admin@dukaanmitra.in", auth_time: nowSec() - 30 },
       },
       users: {
-        uid_owner_a: { uid: "uid_owner_a", email: "a@shop.in", role: "owner", status: "active", shopId: "shop_A" },
-        uid_staff_a: { uid: "uid_staff_a", email: "staff@shop.in", role: "staff", status: "active", shopId: "shop_A" },
-        uid_suspended: { uid: "uid_suspended", email: "sus@shop.in", role: "owner", status: "suspended", shopId: "shop_A" },
+        uid_owner_a: { uid: "uid_owner_a", email: "a@shop.in", role: "client", status: "active", shopId: "shop_A" },
+        uid_staff_a: { uid: "uid_staff_a", email: "staff@shop.in", role: "delivery_lead", status: "active", shopId: "shop_A" },
+        uid_suspended: { uid: "uid_suspended", email: "sus@shop.in", role: "client", status: "suspended", shopId: "shop_A" },
         uid_revoked: {
           uid: "uid_revoked",
           email: "rev@shop.in",
-          role: "owner",
+          role: "client",
           status: "active",
           shopId: "shop_A",
           sessionRevokedAt: Date.now() - 10_000, // newer than auth_time (600s ago)
@@ -271,7 +279,7 @@ describe("Phase 3 Security Verification Matrix (18 Mandatory Scenarios)", () => 
     });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { authorized: boolean; shopId: string; role: string };
-    expect(body).toMatchObject({ authorized: true, shopId: "shop_A", role: "owner" });
+    expect(body).toMatchObject({ authorized: true, shopId: "shop_A", role: "client" });
   });
 
   // Scenario 3
@@ -468,7 +476,7 @@ describe("Phase 3 Security Verification Matrix (18 Mandatory Scenarios)", () => 
     });
     expect(valid1.status).toBe(201);
     const body1 = (await valid1.json()) as ProvisionedShopResult;
-    expect(body1.role).toBe("owner");
+    expect(body1.role).toBe("client");
     expect(body1.alreadyProvisioned).toBe(false);
 
     const valid2 = await fetch(`${srv.baseUrl}/api/shops/onboard`, {
@@ -491,7 +499,7 @@ describe("Phase 3 Security Verification Matrix (18 Mandatory Scenarios)", () => 
     const ownerSession: AuthSession = {
       uid: "uid_owner_a",
       email: "a@shop.in",
-      role: "owner",
+      role: "client",
       legacyRole: "merchant",
       status: "active",
       shopId: "shop_A",
@@ -522,14 +530,12 @@ describe("Phase 3 Security Verification Matrix (18 Mandatory Scenarios)", () => 
       // Must NOT contain invalid Firestore Rules v2 `if (...) return` syntax or hardcoded email
       expect(rules).not.toMatch(/if\s*\([^)]+\)\s*return/);
       expect(rules).not.toContain("AMITSHARMA99976@gmail.com");
-      // Rules invariants
-      expect(rules).toContain("isSessionNotRevoked(profile)");
+      // Rules invariants (5-tier custom claims)
+      expect(rules).toContain("hasValidClaims()");
       expect(rules).toContain(
-        "!diff.affectedKeys().hasAny(['uid', 'role', 'status', 'shopId', 'sessionRevokedAt', 'createdAt'])",
+        "!diff.affectedKeys().hasAny(['uid', 'role', 'status', 'shopId', 'tenantId', 'tierVersion', 'sessionRevokedAt', 'createdAt'])",
       );
-      expect(rules).toContain(
-        "'shop_id', 'phone', 'totalUdhaar', 'total_spent'",
-      );
+      expect(rules).toContain("canApproveLedger()");
       expect(rules).toContain("allow update, delete: if false;");
       expect(rules).toContain("allow create, update, delete: if false;");
       expect(rules).toContain("match /{document=**}");
@@ -554,10 +560,26 @@ describe("Phase 3 Security Verification Matrix (18 Mandatory Scenarios)", () => 
     expect(await unknownTool.json()).toMatchObject({ code: "TOOL_NOT_ALLOWED" });
 
     // Scenario 13b: Sensitive tool requires explicit human approval (AI cannot self-approve)
-    const approvalReq = await fetch(`${srv.baseUrl}/api/ai/tool`, {
+    // Client cannot invoke finance/super_admin approval tool
+    const clientApproveDenied = await fetch(`${srv.baseUrl}/api/ai/tool`, {
       method: "POST",
       headers: {
         Authorization: "Bearer tok_owner_a",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        shopId: "shop_A",
+        toolName: "approve_purchase_order",
+        arguments: { order_id: "po_999", action: "approve" },
+      }),
+    });
+    expect(clientApproveDenied.status).toBe(403);
+
+    // Super admin invoking sensitive tool without humanApproved flag gets approval_required
+    const approvalReq = await fetch(`${srv.baseUrl}/api/ai/tool`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer tok_super_admin",
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
@@ -596,12 +618,12 @@ describe("Phase 3 Security Verification Matrix (18 Mandatory Scenarios)", () => 
     expect(forgedApprover.status).toBe(403);
     expect(await forgedApprover.json()).toMatchObject({ code: "FORGED_PRIVILEGE_PARAM" });
 
-    // Direct guard unit check: verified human approval executes ONLY for owner on own tenant
-    const ownerCtx: ServerAuthContext = await verifyBearerAuthContext("Bearer tok_owner_a", {
+    // Direct guard unit check: verified human approval executes ONLY for finance/super_admin
+    const approverCtx: ServerAuthContext = await verifyBearerAuthContext("Bearer tok_super_admin", {
       deps: baseAuthDeps(),
     });
     const execDecision = await authorizeAndExecuteAiTool({
-      authContext: ownerCtx,
+      authContext: approverCtx,
       targetShopId: "shop_A",
       toolName: "approve_purchase_order",
       rawArguments: { order_id: "po_999", action: "approve" },
@@ -802,5 +824,521 @@ describe("Phase 3 Security Verification Matrix (18 Mandatory Scenarios)", () => 
       deps: baseAuthDeps(),
     });
     expect(() => requireShopMembership(ownerCtx, "")).toThrow();
+  });
+});
+
+describe("Live MCP Proxy Executor & Maker-Checker Approval Workflow", () => {
+  const buildApprovalAuthDeps = () =>
+    buildMockAuthDeps({
+      tokens: {
+        tok_owner_a: { uid: "uid_owner_a", email: "owner@shop.in", auth_time: nowSec() - 60 },
+        tok_owner_a2: { uid: "uid_owner_a2", email: "coowner@shop.in", auth_time: nowSec() - 60 },
+        tok_staff_a: { uid: "uid_staff_a", email: "staff@shop.in", auth_time: nowSec() - 60 },
+        tok_owner_b: { uid: "uid_owner_b", email: "b@shop.in", auth_time: nowSec() - 60 },
+        tok_super_admin: { uid: "uid_super", email: "admin@dukaanmitra.in", auth_time: nowSec() - 30 },
+      },
+      users: {
+        uid_owner_a: { uid: "uid_owner_a", email: "owner@shop.in", role: "owner", status: "active", shopId: "shop_A" },
+        uid_owner_a2: { uid: "uid_owner_a2", email: "coowner@shop.in", role: "owner", status: "active", shopId: "shop_A" },
+        uid_staff_a: { uid: "uid_staff_a", email: "staff@shop.in", role: "staff", status: "active", shopId: "shop_A" },
+        uid_owner_b: { uid: "uid_owner_b", email: "b@shop.in", role: "owner", status: "active", shopId: "shop_B" },
+        uid_super: { uid: "uid_super", email: "admin@dukaanmitra.in", role: "super_admin", status: "active", shopId: null },
+      },
+    });
+
+  it("executes live get_inventory_summary via injected executor and never returns queued stub", async () => {
+    const executorSpy = vi.fn(async (ctx, toolName, args) => ({
+      tenant_id: ctx.shopId,
+      tool: toolName,
+      low_stock_only: args.low_stock_only,
+      total_products: 2,
+      total_valuation: 14500,
+      products: [
+        { id: "p1", name: "Toor Dal 1kg", quantity: 40, cost_price: 150 },
+        { id: "p2", name: "Mustard Oil 1L", quantity: 50, cost_price: 170 },
+      ],
+    }));
+
+    const srv = await startTestServer({
+      authDeps: buildApprovalAuthDeps(),
+      aiToolExecutor: executorSpy,
+      auditSink: () => undefined,
+    });
+
+    const res = await fetch(`${srv.baseUrl}/api/ai/tool`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer tok_staff_a",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        shopId: "shop_A",
+        toolName: "get_inventory_summary",
+        arguments: { low_stock_only: false },
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      status: string;
+      toolName: string;
+      result: Record<string, unknown>;
+    };
+    expect(body.status).toBe("executed");
+    expect(body.result).not.toHaveProperty("queued");
+    expect(body.result).toMatchObject({
+      tenant_id: "shop_A",
+      total_products: 2,
+      total_valuation: 14500,
+    });
+    expect(executorSpy).toHaveBeenCalledTimes(1);
+    expect(executorSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        uid: "uid_staff_a",
+        role: "staff",
+        shopId: "shop_A",
+        humanApproved: false,
+      }),
+      "get_inventory_summary",
+      { low_stock_only: false },
+    );
+  });
+
+  it("signs x-mcp-context with <=60s expiry and HMAC-SHA256 x-mcp-signature and unwraps MCP responses", async () => {
+    const secret = "test_mcp_gateway_secret_value_32bytes";
+    const fixedNowMs = 1_750_000_000_000;
+
+    // Verify TTL clamping to <= 60 seconds
+    const signed = signMcpContext(
+      { uid: "uid_staff_a", role: "staff", shopId: "shop_A", humanApproved: false },
+      secret,
+      { nowMs: fixedNowMs, ttlSeconds: 300 },
+    );
+    const decodedPayload = JSON.parse(
+      Buffer.from(signed.encodedContext, "base64url").toString("utf8"),
+    ) as { uid: string; role: string; tenant_id: string; exp: number; human_approved: boolean };
+    expect(decodedPayload).toEqual({
+      uid: "uid_staff_a",
+      role: "staff",
+      tenant_id: "shop_A",
+      exp: Math.floor(fixedNowMs / 1000) + 60,
+      human_approved: false,
+    });
+    const expectedSig = crypto
+      .createHmac("sha256", secret)
+      .update(signed.encodedContext, "utf8")
+      .digest("hex");
+    expect(signed.signatureHex).toBe(expectedSig);
+
+    // End-to-end proxy call against mock upstream MCP HTTP server
+    let capturedHeaders: Record<string, string | string[] | undefined> = {};
+    let capturedBody: Record<string, unknown> = {};
+    const mockMcpServer = http.createServer((req, res) => {
+      capturedHeaders = req.headers;
+      let raw = "";
+      req.on("data", (chunk) => {
+        raw += chunk;
+      });
+      req.on("end", () => {
+        capturedBody = JSON.parse(raw || "{}") as Record<string, unknown>;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  tenant_id: "shop_A",
+                  total_products: 3,
+                  total_valuation: 9900,
+                  products: [{ id: "sku_1", name: "Atta 5kg", quantity: 10 }],
+                }),
+              },
+            ],
+          }),
+        );
+      });
+    });
+    await new Promise<void>((resolve) => mockMcpServer.listen(0, "127.0.0.1", () => resolve()));
+    const mcpAddr = mockMcpServer.address() as AddressInfo;
+    activeServers.push({
+      baseUrl: `http://127.0.0.1:${mcpAddr.port}`,
+      close: () =>
+        new Promise<void>((resolve, reject) =>
+          mockMcpServer.close((err) => (err ? reject(err) : resolve())),
+        ),
+    });
+
+    const proxyExecutor = createDefaultAiToolExecutor({
+      baseUrl: `http://127.0.0.1:${mcpAddr.port}`,
+      secret,
+    });
+    const srv = await startTestServer({
+      authDeps: buildApprovalAuthDeps(),
+      aiToolExecutor: proxyExecutor,
+      auditSink: () => undefined,
+    });
+
+    const res = await fetch(`${srv.baseUrl}/api/ai/tool`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer tok_staff_a",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        shopId: "shop_A",
+        toolName: "get_inventory_summary",
+        arguments: { low_stock_only: true },
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      status: string;
+      result: { tenant_id: string; total_products: number; total_valuation: number };
+    };
+    expect(body.status).toBe("executed");
+    expect(body.result).toMatchObject({
+      tenant_id: "shop_A",
+      total_products: 3,
+      total_valuation: 9900,
+    });
+    expect(capturedBody).toEqual({
+      tool_name: "get_inventory_summary",
+      arguments: { low_stock_only: true },
+    });
+    expect(typeof capturedHeaders["x-mcp-context"]).toBe("string");
+    expect(typeof capturedHeaders["x-mcp-signature"]).toBe("string");
+  });
+
+  it("fails closed with HTTP 503 when MCP_GATEWAY_SECRET or upstream URL is missing", async () => {
+    const prevSecret = process.env.MCP_GATEWAY_SECRET;
+    const prevMcpUrl = process.env.MCP_GATEWAY_URL;
+    const prevAiUrl = process.env.AI_SERVICE_URL;
+    delete process.env.MCP_GATEWAY_SECRET;
+    delete process.env.MCP_GATEWAY_URL;
+    delete process.env.AI_SERVICE_URL;
+
+    try {
+      const srv = await startTestServer({
+        authDeps: buildApprovalAuthDeps(),
+        auditSink: () => undefined,
+      });
+
+      const res = await fetch(`${srv.baseUrl}/api/ai/tool`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer tok_owner_a",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          shopId: "shop_A",
+          toolName: "get_inventory_summary",
+          arguments: {},
+        }),
+      });
+
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ code: "MCP_NOT_CONFIGURED" });
+
+      // Also verify missing URL with secret present fails closed with 503
+      const clientMissingUrl = createMcpProxyClient({
+        secret: "configured_secret_only",
+        baseUrl: "",
+      });
+      await expect(
+        clientMissingUrl(
+          { uid: "uid_owner_a", role: "owner", shopId: "shop_A", humanApproved: false },
+          "get_inventory_summary",
+          {},
+        ),
+      ).rejects.toMatchObject({ statusCode: 503, code: "MCP_NOT_CONFIGURED" });
+    } finally {
+      if (prevSecret !== undefined) process.env.MCP_GATEWAY_SECRET = prevSecret;
+      if (prevMcpUrl !== undefined) process.env.MCP_GATEWAY_URL = prevMcpUrl;
+      if (prevAiUrl !== undefined) process.env.AI_SERVICE_URL = prevAiUrl;
+    }
+  });
+
+  it("persists approval tickets, blocks self-approval (403), approves via distinct owner/super_admin, and enforces at-most-once resolution (409)", async () => {
+    const approvalStore = createInMemoryApprovalStore();
+    const auditEvents: AuditRecordInput[] = [];
+    const executorSpy = vi.fn(async (ctx, toolName, args) => ({
+      executed: true,
+      toolName,
+      shopId: ctx.shopId,
+      approvedBy: ctx.uid,
+      humanApproved: ctx.humanApproved,
+      args,
+    }));
+
+    const srv = await startTestServer({
+      authDeps: buildApprovalAuthDeps(),
+      aiToolExecutor: executorSpy,
+      approvalStore,
+      auditSink: (record) => {
+        auditEvents.push(record);
+      },
+    });
+
+    // Reject client attempting to smuggle verifiedHumanApproval in POST /api/ai/tool
+    const smuggledRes = await fetch(`${srv.baseUrl}/api/ai/tool`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer tok_owner_a",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        shopId: "shop_A",
+        toolName: "approve_purchase_order",
+        arguments: { order_id: "po_501", action: "approve" },
+        verifiedHumanApproval: true,
+      }),
+    });
+    expect(smuggledRes.status).toBe(400);
+
+    // 1. Staff proposes a ledger entry -> returns approval_required with persisted ticketId
+    const proposalRes = await fetch(`${srv.baseUrl}/api/ai/tool`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer tok_staff_a",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        shopId: "shop_A",
+        toolName: "add_ledger_entry_proposal",
+        arguments: {
+          customerPhone: "9876543210",
+          customerName: "Ramesh Kumar",
+          amount: 750,
+          type: "credit",
+          item: "2x Fortune Oil",
+        },
+      }),
+    });
+    expect(proposalRes.status).toBe(200);
+    const proposalBody = (await proposalRes.json()) as {
+      status: string;
+      ticketId: string;
+      expiresAt: string;
+    };
+    expect(proposalBody.status).toBe("approval_required");
+    expect(proposalBody.ticketId).toMatch(/^apr_/);
+    expect(executorSpy).not.toHaveBeenCalled();
+
+    // Staff cannot list approvals (lacks ai:approve_action)
+    const staffListRes = await fetch(`${srv.baseUrl}/api/ai/approvals?shopId=shop_A`, {
+      headers: { Authorization: "Bearer tok_staff_a" },
+    });
+    expect(staffListRes.status).toBe(403);
+
+    // Owner can list pending approvals for their shop
+    const ownerListRes = await fetch(`${srv.baseUrl}/api/ai/approvals?shopId=shop_A&status=PENDING`, {
+      headers: { Authorization: "Bearer tok_owner_a" },
+    });
+    expect(ownerListRes.status).toBe(200);
+    const ownerListBody = (await ownerListRes.json()) as {
+      tickets: Array<{ ticketId: string; status: string; toolName: string }>;
+    };
+    expect(ownerListBody.tickets).toHaveLength(1);
+    expect(ownerListBody.tickets[0]).toMatchObject({
+      ticketId: proposalBody.ticketId,
+      status: "PENDING",
+      toolName: "add_ledger_entry_proposal",
+    });
+
+    // 2. Distinct owner approves the staff's ticket -> executes live with verifiedHumanApproval: true
+    const approveRes = await fetch(
+      `${srv.baseUrl}/api/ai/approvals/${proposalBody.ticketId}/decision`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer tok_owner_a",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ shopId: "shop_A", decision: "APPROVED", reason: "Verified bill" }),
+      },
+    );
+    expect(approveRes.status).toBe(200);
+    const approveBody = (await approveRes.json()) as {
+      status: string;
+      ticket: { status: string; decidedByUid: string };
+      execution: { status: string; result: { humanApproved: boolean; approvedBy: string } };
+    };
+    expect(approveBody.status).toBe("approved");
+    expect(approveBody.ticket.status).toBe("APPROVED");
+    expect(approveBody.ticket.decidedByUid).toBe("uid_owner_a");
+    expect(approveBody.execution.status).toBe("executed");
+    expect(approveBody.execution.result).toMatchObject({
+      humanApproved: true,
+      approvedBy: "uid_owner_a",
+    });
+    expect(executorSpy).toHaveBeenCalledTimes(1);
+
+    // 3. Second decision call on the same ticketId returns HTTP 409 without re-executing
+    const replayRes = await fetch(
+      `${srv.baseUrl}/api/ai/approvals/${proposalBody.ticketId}/decision`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer tok_owner_a2",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ shopId: "shop_A", decision: "APPROVED" }),
+      },
+    );
+    expect(replayRes.status).toBe(409);
+    expect(await replayRes.json()).toMatchObject({ code: "TICKET_ALREADY_RESOLVED" });
+    expect(executorSpy).toHaveBeenCalledTimes(1);
+
+    // 4. Owner creates approve_purchase_order ticket -> self-approval returns 403 -> super_admin rejects -> audit logged
+    const poProposalRes = await fetch(`${srv.baseUrl}/api/ai/tool`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer tok_owner_a",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        shopId: "shop_A",
+        toolName: "approve_purchase_order",
+        arguments: { order_id: "po_999", action: "approve" },
+      }),
+    });
+    expect(poProposalRes.status).toBe(200);
+    const poProposal = (await poProposalRes.json()) as { ticketId: string };
+
+    // Same user attempting to approve their own ticket -> 403 SELF_APPROVAL_FORBIDDEN
+    const selfApproveRes = await fetch(
+      `${srv.baseUrl}/api/ai/approvals/${poProposal.ticketId}/decision`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer tok_owner_a",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ shopId: "shop_A", decision: "APPROVED" }),
+      },
+    );
+    expect(selfApproveRes.status).toBe(403);
+    expect(await selfApproveRes.json()).toMatchObject({ code: "SELF_APPROVAL_FORBIDDEN" });
+    expect(executorSpy).toHaveBeenCalledTimes(1);
+
+    // Distinct super_admin rejects ticket -> 200 REJECTED, no execution, audit recorded
+    const rejectRes = await fetch(
+      `${srv.baseUrl}/api/ai/approvals/${poProposal.ticketId}/decision`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer tok_super_admin",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ shopId: "shop_A", decision: "REJECTED", reason: "Duplicate PO" }),
+      },
+    );
+    expect(rejectRes.status).toBe(200);
+    expect(await rejectRes.json()).toMatchObject({ status: "rejected" });
+    expect(executorSpy).toHaveBeenCalledTimes(1);
+
+    // Verify audit records for both APPROVED and REJECTED decisions
+    expect(auditEvents.some((e) => e.action === "ai:approval:approved")).toBe(true);
+    expect(auditEvents.some((e) => e.action === "ai:approval:rejected")).toBe(true);
+    expect(auditEvents.some((e) => e.action === "ai:approval:self_approval_denied")).toBe(true);
+  });
+
+  it("exposes /api/ai/tool and /api/ai/approvals/* on Vercel router without returning 404", async () => {
+    const loadCjs = (filePath: string): Record<string, unknown> => {
+      const abs = path.resolve(filePath);
+      const code = fs.readFileSync(abs, "utf8");
+      const mod = { exports: {} as Record<string, unknown> };
+      const nodeRequire = createRequire(import.meta.url);
+      const localRequire = (specifier: string): unknown => {
+        if (specifier.endsWith(".json")) {
+          return JSON.parse(fs.readFileSync(path.resolve(path.dirname(abs), specifier), "utf8"));
+        }
+        if (specifier.startsWith(".")) {
+          const candidate = path.resolve(path.dirname(abs), specifier.endsWith(".js") ? specifier : `${specifier}.js`);
+          return loadCjs(candidate);
+        }
+        return nodeRequire(specifier);
+      };
+      vm.runInNewContext(
+        `(function(exports, require, module, __filename, __dirname) {\n${code}\n})`,
+        { process, console, fetch, URL, URLSearchParams, AbortController, setTimeout, clearTimeout },
+      )(mod.exports, localRequire, mod, abs, path.dirname(abs));
+      return mod.exports;
+    };
+
+    const vercelRouter = loadCjs(path.join(process.cwd(), "api/_lib/router.js")) as {
+      handle: (req: {
+        method: string;
+        pathname: string;
+        query?: Record<string, string>;
+        body?: Record<string, unknown>;
+        headers?: Record<string, string>;
+      }) => Promise<{ status: number; body: Record<string, unknown> }>;
+    };
+
+    const prevUpstream = process.env.EXPRESS_API_BASE_URL;
+    delete process.env.EXPRESS_API_BASE_URL;
+
+    try {
+      // Unauthenticated returns 401, not 404
+      const unauth = await vercelRouter.handle({
+        method: "POST",
+        pathname: "/api/ai/tool",
+        body: { toolName: "get_inventory_summary", arguments: {} },
+      });
+      expect(unauth.status).toBe(401);
+
+      // Authenticated without upstream returns 503, not 404
+      const noUpstreamTool = await vercelRouter.handle({
+        method: "POST",
+        pathname: "/api/ai/tool",
+        headers: { authorization: "Bearer tok_owner_a" },
+        body: { toolName: "get_inventory_summary", arguments: {} },
+      });
+      expect(noUpstreamTool.status).toBe(503);
+
+      const noUpstreamList = await vercelRouter.handle({
+        method: "GET",
+        pathname: "/api/ai/approvals",
+        headers: { authorization: "Bearer tok_owner_a" },
+      });
+      expect(noUpstreamList.status).toBe(503);
+
+      const noUpstreamDecision = await vercelRouter.handle({
+        method: "POST",
+        pathname: "/api/ai/approvals/apr_test123/decision",
+        headers: { authorization: "Bearer tok_owner_a" },
+        body: { decision: "APPROVED" },
+      });
+      expect(noUpstreamDecision.status).toBe(503);
+
+      // When EXPRESS_API_BASE_URL is configured, proxies live to Express
+      const srv = await startTestServer({
+        authDeps: buildApprovalAuthDeps(),
+        aiToolExecutor: async (ctx) => ({ tenant_id: ctx.shopId, total_products: 5 }),
+        auditSink: () => undefined,
+      });
+      process.env.EXPRESS_API_BASE_URL = srv.baseUrl;
+
+      const proxied = await vercelRouter.handle({
+        method: "POST",
+        pathname: "/api/ai/tool",
+        headers: { authorization: "Bearer tok_staff_a" },
+        body: { shopId: "shop_A", toolName: "get_inventory_summary", arguments: {} },
+      });
+      expect(proxied.status).toBe(200);
+      expect(proxied.body).toMatchObject({
+        status: "executed",
+        result: { tenant_id: "shop_A", total_products: 5 },
+      });
+    } finally {
+      if (prevUpstream !== undefined) {
+        process.env.EXPRESS_API_BASE_URL = prevUpstream;
+      } else {
+        delete process.env.EXPRESS_API_BASE_URL;
+      }
+    }
   });
 });

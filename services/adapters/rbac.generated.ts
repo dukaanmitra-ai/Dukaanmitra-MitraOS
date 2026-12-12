@@ -1,6 +1,6 @@
 // ============================================================================
 // AUTO-GENERATED FILE — DO NOT EDIT MANUALLY
-// Source: schema/rbac-policy.json (v1.0.0, sha256:fa0f617bc4ed1883)
+// Source: schema/rbac-policy.json (v1.0.0, sha256:911afef1d7bf083e)
 // Regenerate via: npm run rbac:generate
 // ============================================================================
 
@@ -33,17 +33,17 @@ export const CROSS_TENANT_READ_CANONICAL_ROLES: ReadonlySet<CanonicalRole> = new
 
 export const SHOP_OWNER_ROLES: ReadonlySet<string> = new Set<string>(["client","merchant","owner","super_admin","superadmin"]);
 
-export const PLATFORM_PERMISSIONS = ["shop:read","shop:update","shop:delete","ledger:read","ledger:write","customer:read","customer:write","insights:read","insights:delete","ai:invoke","ai:approve_action","whatsapp:send","billing:manage","admin:metrics","admin:shops"] as const;
+export const PLATFORM_PERMISSIONS = ["shop:read","shop:update","shop:delete","ledger:read","ledger:propose","ledger:write","ledger:approve","customer:read","customer:write","insights:read","insights:delete","ai:invoke","ai:approve_action","whatsapp:send","billing:manage","sales:metrics","fulfillment:manage","admin:metrics","admin:shops","claims:sync"] as const;
 export type PlatformPermission = (typeof PLATFORM_PERMISSIONS)[number];
 
 export const CANONICAL_ROLE_PERMISSIONS: Readonly<
   Record<CanonicalRole, ReadonlySet<PlatformPermission>>
 > = Object.freeze({
-  "super_admin": new Set<PlatformPermission>(["shop:read","shop:update","shop:delete","ledger:read","ledger:write","customer:read","customer:write","insights:read","insights:delete","ai:invoke","ai:approve_action","whatsapp:send","billing:manage","admin:metrics","admin:shops"]),
-  "sales_rep": new Set<PlatformPermission>(["shop:read","ledger:read","customer:read","insights:read","ai:invoke","admin:metrics","admin:shops"]),
-  "delivery_lead": new Set<PlatformPermission>(["shop:read","customer:read","insights:read","ai:invoke","admin:shops"]),
-  "finance": new Set<PlatformPermission>(["shop:read","ledger:read","customer:read","insights:read","ai:invoke","ai:approve_action","billing:manage","admin:metrics","admin:shops"]),
-  "client": new Set<PlatformPermission>(["shop:read","shop:update","ledger:read","ledger:write","customer:read","customer:write","insights:read","insights:delete","ai:invoke","ai:approve_action","whatsapp:send","billing:manage"]),
+  "super_admin": new Set<PlatformPermission>(["shop:read","shop:update","shop:delete","ledger:read","ledger:propose","ledger:write","ledger:approve","customer:read","customer:write","insights:read","insights:delete","ai:invoke","ai:approve_action","whatsapp:send","billing:manage","sales:metrics","fulfillment:manage","admin:metrics","admin:shops","claims:sync"]),
+  "sales_rep": new Set<PlatformPermission>(["shop:read","customer:read","insights:read","ai:invoke","sales:metrics","admin:metrics","admin:shops"]),
+  "delivery_lead": new Set<PlatformPermission>(["shop:read","customer:read","insights:read","ai:invoke","fulfillment:manage","admin:shops"]),
+  "finance": new Set<PlatformPermission>(["shop:read","ledger:read","ledger:propose","ledger:approve","customer:read","insights:read","ai:invoke","ai:approve_action","billing:manage","admin:metrics","admin:shops"]),
+  "client": new Set<PlatformPermission>(["shop:read","shop:update","ledger:read","ledger:propose","ledger:write","customer:read","customer:write","insights:read","insights:delete","ai:invoke","ai:approve_action","whatsapp:send","billing:manage"]),
 });
 
 export const LEGACY_ROLE_PERMISSION_OVERRIDES: Readonly<
@@ -80,7 +80,7 @@ export const MCP_TOOL_POLICIES: Readonly<Record<string, GeneratedMcpToolPolicy>>
   }),
   "approve_purchase_order": Object.freeze({
     access: "write" as const,
-    allowedRoles: new Set<AcceptedRole>(["client","finance","manager","merchant","owner","super_admin","superadmin"]),
+    allowedRoles: new Set<AcceptedRole>(["finance","manager","owner","super_admin","superadmin"]),
     requiresHumanApproval: true,
     maxPerMinute: 10,
   }),

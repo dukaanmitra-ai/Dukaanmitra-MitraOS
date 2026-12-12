@@ -8,6 +8,7 @@ import {
   useMotionValue,
   useTransform,
   useSpring,
+  useReducedMotion,
 } from 'framer-motion';
 import { Bot } from 'lucide-react';
 import { uiEmitter } from '@/lib/ui-event-emitter';
@@ -103,6 +104,7 @@ const useMousePosition = () => {
 
 // Enhanced SVG Component for the Robot
 const RobotSvg = ({ isScrolling, mouseX }: { isScrolling: boolean, mouseX: any }) => {
+  const prefersReducedMotion = Boolean(useReducedMotion());
   const springConfig = { stiffness: 100, damping: 20 };
   
   // Create a springy motion value for the head rotation based on mouse X position
@@ -117,10 +119,12 @@ const RobotSvg = ({ isScrolling, mouseX }: { isScrolling: boolean, mouseX: any }
     springConfig
   );
 
-  const eyeBlinkAnimation = {
-    scaleY: [1, 0.1, 1],
-    transition: { duration: 5, repeat: Infinity, ease: 'easeInOut', delay: 2 },
-  };
+  const eyeBlinkAnimation = prefersReducedMotion
+    ? { scaleY: 1, transition: { duration: 0 } }
+    : {
+        scaleY: [1, 0.1, 1],
+        transition: { duration: 5, repeat: Infinity, ease: 'easeInOut', delay: 2 },
+      };
 
   return (
     <motion.svg
@@ -153,7 +157,11 @@ const RobotSvg = ({ isScrolling, mouseX }: { isScrolling: boolean, mouseX: any }
         <motion.circle
           cx="50" cy="-2" r="3"
           className={cn('transition-colors', isScrolling ? 'fill-accent' : 'fill-primary')}
-          animate={{ scale: [1, 1.5, 1], transition: { duration: 2, repeat: Infinity, ease: 'easeInOut' } }}
+          animate={
+            prefersReducedMotion
+              ? { scale: 1, transition: { duration: 0 } }
+              : { scale: [1, 1.5, 1], transition: { duration: 2, repeat: Infinity, ease: 'easeInOut' } }
+          }
         />
       </motion.g>
     </motion.svg>

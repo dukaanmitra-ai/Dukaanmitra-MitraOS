@@ -7,6 +7,12 @@ import {
   type CanonicalRole,
 } from "../../services/adapters/rbac.generated";
 import type { MvpRole } from "../../services/adapters/types";
+import {
+  CANONICAL_ROLES,
+  TIER_VERSION,
+  isCanonicalRole,
+  verifyClaimsPayload,
+} from "../../packages/rbac-policy/index";
 import { getFirebaseAdmin, ServerSecurityError } from "./firebaseAdmin";
 import { recordSecurityAudit, sendSafeError, type AuditSink } from "./guards";
 
@@ -16,12 +22,15 @@ export interface AuthoritativeUserDoc {
   role?: string;
   status?: string;
   shopId?: string | null;
+  tenantId?: string | null;
+  tierVersion?: number;
   sessionRevokedAt?: unknown;
 }
 
 /**
  * Trusted server-side authentication context populated ONLY after
- * Firebase Admin ID token verification + authoritative `users/{uid}` lookup.
+ * Firebase Admin ID token verification + 5-tier custom claim validation
+ * (and authoritative `users/{uid}` lookup when present).
  * Never populated from request.body or unverified client headers.
  */
 export interface ServerAuthContext {
@@ -30,7 +39,9 @@ export interface ServerAuthContext {
   readonly role: MvpRole;
   readonly canonicalRole: CanonicalRole;
   readonly status: "active" | "pending" | "suspended";
+  readonly tenantId: string | null;
   readonly shopId: string | null;
+  readonly tierVersion: number;
   readonly authTimeMs: number;
   readonly sessionRevokedAtMs: number | null;
   readonly tokenClaims: Readonly<Record<string, unknown>>;
@@ -125,7 +136,8 @@ function getDefaultAuthDeps(): AuthVerificationDeps {
 
 /**
  * Verifies a Firebase ID token via Firebase Admin SDK, validates expiry &
- * session revocation, loads authoritative `users/{uid}`, and returns a frozen
+ * session revocation, checks 5-tier custom claims (`role`, `tenantId`, `status`,
+ * `tierVersion`) and authoritative `users/{uid}`, and returns a frozen
  * `ServerAuthContext`.
  *
  * Explicitly ignores any client-supplied role/shopId/actor fields.
@@ -189,8 +201,37 @@ export async function verifyBearerAuthContext(
     );
   }
 
+  const tokenClaimsCheck = verifyClaimsPayload({
+    role: decoded.role,
+    tenantId: decoded.tenantId ?? null,
+    status: decoded.status,
+    tierVersion: decoded.tierVersion,
+  });
+
   const profile = await deps.loadUserProfile(decoded.uid);
   if (!profile) {
+    if (tokenClaimsCheck.valid) {
+      const { role, tenantId, status, tierVersion } = tokenClaimsCheck.claims;
+      if (status === "suspended") {
+        throw new ServerSecurityError(403, "ACCOUNT_SUSPENDED", "Your account is suspended. Access denied.");
+      }
+      if (status === "pending") {
+        throw new ServerSecurityError(403, "ACCOUNT_PENDING", "Your account is pending activation.");
+      }
+      return Object.freeze({
+        uid: decoded.uid,
+        email: typeof decoded.email === "string" ? decoded.email : "",
+        role,
+        canonicalRole: role,
+        status,
+        tenantId,
+        shopId: tenantId,
+        tierVersion,
+        authTimeMs,
+        sessionRevokedAtMs: null,
+        tokenClaims: Object.freeze({ ...decoded }),
+      });
+    }
     if (options.allowMissingProfile) {
       return Object.freeze({
         uid: decoded.uid,
@@ -198,7 +239,9 @@ export async function verifyBearerAuthContext(
         role: DEFAULT_SELF_REGISTRATION_ROLE,
         canonicalRole: DEFAULT_SELF_REGISTRATION_ROLE,
         status: "active" as const,
+        tenantId: null,
         shopId: null,
+        tierVersion: TIER_VERSION,
         authTimeMs,
         sessionRevokedAtMs: null,
         tokenClaims: Object.freeze({ ...decoded }),
@@ -207,12 +250,17 @@ export async function verifyBearerAuthContext(
     throw new ServerSecurityError(
       403,
       "USER_PROFILE_NOT_FOUND",
-      "Authoritative user profile not found.",
+      "Authoritative user profile or verified 5-tier role claim not found.",
     );
   }
 
-  const { role, canonicalRole } = normalizeRole(profile.role);
-  const status = normalizeStatus(profile.status);
+  const resolvedRole = tokenClaimsCheck.valid
+    ? { role: tokenClaimsCheck.claims.role as MvpRole, canonicalRole: tokenClaimsCheck.claims.role as CanonicalRole }
+    : normalizeRole(profile.role);
+  const { role, canonicalRole } = resolvedRole;
+  const status = tokenClaimsCheck.valid
+    ? tokenClaimsCheck.claims.status
+    : normalizeStatus(profile.status);
   const sessionRevokedAtMs = normalizeTimestampMs(profile.sessionRevokedAt);
 
   if (status === "suspended") {
@@ -261,9 +309,12 @@ export async function verifyBearerAuthContext(
     );
   }
 
-  const shopId =
-    typeof profile.shopId === "string" && profile.shopId.trim().length > 0
-      ? profile.shopId.trim()
+  const rawTenant = tokenClaimsCheck.valid
+    ? tokenClaimsCheck.claims.tenantId
+    : (profile.tenantId ?? profile.shopId);
+  const tenantId =
+    typeof rawTenant === "string" && rawTenant.trim().length > 0
+      ? rawTenant.trim()
       : null;
 
   return Object.freeze({
@@ -277,7 +328,9 @@ export async function verifyBearerAuthContext(
     role,
     canonicalRole,
     status,
-    shopId,
+    tenantId,
+    shopId: tenantId,
+    tierVersion: tokenClaimsCheck.valid ? tokenClaimsCheck.claims.tierVersion : TIER_VERSION,
     authTimeMs,
     sessionRevokedAtMs,
     tokenClaims: Object.freeze({ ...decoded }),

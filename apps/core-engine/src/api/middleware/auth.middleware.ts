@@ -164,7 +164,6 @@ export function requireStoreAccess(
       });
       return;
     }
-
     const allowedStore = ctx.storeId || ctx.shopId;
     if (!allowedStore || allowedStore !== targetStoreId) {
       res.status(403).json({
@@ -177,7 +176,7 @@ export function requireStoreAccess(
     if (options.requireOwner && !isShopOwnerRole(ctx.role)) {
       res.status(403).json({
         success: false,
-        error: 'Forbidden: shop owner role is required.',
+        error: 'Forbidden: authorized store role is required.',
       });
       return;
     }
@@ -234,7 +233,7 @@ export function requireProductStoreAccess(
       if (options.requireOwner && !isShopOwnerRole(ctx.role)) {
         res.status(403).json({
           success: false,
-          error: 'Forbidden: shop owner role is required.',
+          error: 'Forbidden: shop owner (client) role is required.',
         });
         return;
       }
