@@ -5,7 +5,7 @@
  * Firestore collection paths or raw database field names.
  */
 
-export type MvpRole = "owner" | "staff" | "franchise_admin" | "super_admin";
+export type MvpRole = "owner" | "staff" | "finance" | "franchise_admin" | "super_admin";
 
 export type LegacyUiRole = "merchant" | "superadmin";
 
@@ -261,6 +261,26 @@ export interface GlobalAdminMetrics {
   totalShops: number;
   trialToPaidConversionRate: number;
   updatedAtMs: number | null;
+  lastPeriodKey?: string;
+  lastVarianceAmount?: number;
+  lastVariancePct?: number;
+}
+
+export interface MrrSnapshot {
+  id: string;
+  periodKey: string;
+  mrr: number;
+  previousMrr: number;
+  forecastedMrr: number;
+  varianceAmount: number;
+  variancePct: number;
+  nextPeriodForecastMrr: number;
+  activeSubscriptions: number;
+  activeTrials: number;
+  churnedShops: number;
+  totalShops: number;
+  trialToPaidConversionRate: number;
+  capturedAtMs: number | null;
 }
 
 export interface AdminShopSummary {

@@ -2,14 +2,14 @@
 Unit tests for DukaanMitra MCP (Model Context Protocol) & External AI Integration
 """
 
-import unittest
-import os
-import sys
-import json
 import base64
 import hashlib
 import hmac
+import json
+import os
+import sys
 import time
+import unittest
 
 AI_SERVICES_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, AI_SERVICES_DIR)
@@ -90,6 +90,8 @@ class TestMcpIntegration(unittest.TestCase):
         self.assertIn("detect_stockout_risk", tool_names)
         self.assertIn("create_purchase_order_draft", tool_names)
         self.assertIn("approve_purchase_order", tool_names)
+        self.assertIn("validate_gst_invoice", tool_names)
+        self.assertIn("get_compliance_deadlines", tool_names)
 
     def test_03_mcp_tool_execution(self):
         """Verifies authenticated MCP tool call execution."""

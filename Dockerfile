@@ -1,6 +1,6 @@
 # Multi-stage production container for DukaanMitra-OS
 # Stage 1: Build TypeScript Core Engine
-FROM node:22-alpine AS core-builder
+FROM node:20-bookworm-slim AS core-builder
 WORKDIR /app
 COPY packages/rbac ./packages/rbac
 COPY apps/core-engine/package*.json ./apps/core-engine/
