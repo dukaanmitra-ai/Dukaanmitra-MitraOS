@@ -2,14 +2,14 @@
 Unit tests for DukaanMitra MCP (Model Context Protocol) & External AI Integration
 """
 
-import base64
-import hashlib
-import hmac
-import time
 import unittest
 import os
 import sys
 import json
+import base64
+import hashlib
+import hmac
+import time
 
 AI_SERVICES_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, AI_SERVICES_DIR)
@@ -18,31 +18,22 @@ from fastapi.testclient import TestClient
 from app import app, init_db, db, now
 from mcp_server import mcp_router, list_mcp_tools, call_mcp_tool, McpToolCallRequest
 
-TEST_MCP_SECRET = "test-mcp-gateway-secret-for-unit-tests"
+TEST_MCP_SECRET = "test-mcp-gateway-secret-for-ci"
 
 
-def _signed_mcp_headers(
-    tenant_id: str,
-    role: str = "owner",
-    uid: str = "test-user-1",
-    human_approved: bool = True,
-) -> dict:
+def _signed_mcp_headers(tenant_id: str, role: str = "owner", human_approved: bool = False) -> dict:
     payload = {
-        "uid": uid,
+        "uid": "test_user_mcp",
         "role": role,
         "tenant_id": tenant_id,
-        "exp": time.time() + 300,
         "human_approved": human_approved,
+        "exp": time.time() + 300,
     }
     encoded = base64.urlsafe_b64encode(json.dumps(payload).encode("utf-8")).decode("utf-8").rstrip("=")
-    signature = hmac.new(
-        TEST_MCP_SECRET.encode("utf-8"),
-        encoded.encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
+    sig = hmac.new(TEST_MCP_SECRET.encode("utf-8"), encoded.encode("utf-8"), hashlib.sha256).hexdigest()
     return {
         "X-MCP-Context": encoded,
-        "X-MCP-Signature": signature,
+        "X-MCP-Signature": sig,
     }
 
 
@@ -53,19 +44,21 @@ class TestMcpIntegration(unittest.TestCase):
         os.environ["MCP_GATEWAY_SECRET"] = TEST_MCP_SECRET
         init_db()
         cls.tenant_id = "test_store_mcp"
-        with db() as conn:
-            conn.execute(
-                "INSERT OR IGNORE INTO businesses VALUES(?,?,?,?,?)",
-                (cls.tenant_id, "MCP Test Store", "retail", "INR", now()),
-            )
-            conn.commit()
+        conn = db()
+        conn.execute(
+            "INSERT OR IGNORE INTO businesses VALUES(?,?,?,?,?)",
+            (cls.tenant_id, "Test MCP Kirana", "retail", "INR", now()),
+        )
+        conn.commit()
+        conn.close()
         cls.client = TestClient(app)
 
     @classmethod
     def tearDownClass(cls):
-        with db() as conn:
-            conn.execute("DELETE FROM businesses WHERE id=?", (cls.tenant_id,))
-            conn.commit()
+        conn = db()
+        conn.execute("DELETE FROM businesses WHERE id=?", (cls.tenant_id,))
+        conn.commit()
+        conn.close()
         if cls._prev_secret is None:
             os.environ.pop("MCP_GATEWAY_SECRET", None)
         else:
@@ -81,7 +74,10 @@ class TestMcpIntegration(unittest.TestCase):
         self.assertIn("api", data)
 
     def test_02_mcp_tools_list(self):
-        """Verifies MCP tools listing endpoint with signed identity context."""
+        """Verifies MCP tools listing endpoint requires signed context and returns allowed tools."""
+        unauth = self.client.get("/api/v1/mcp/tools/list")
+        self.assertEqual(unauth.status_code, 401)
+
         res = self.client.get(
             "/api/v1/mcp/tools/list",
             headers=_signed_mcp_headers(self.tenant_id, role="owner"),
@@ -93,10 +89,10 @@ class TestMcpIntegration(unittest.TestCase):
         self.assertIn("get_inventory_summary", tool_names)
         self.assertIn("detect_stockout_risk", tool_names)
         self.assertIn("create_purchase_order_draft", tool_names)
-        self.assertIn("get_compliance_deadlines", tool_names)
+        self.assertIn("approve_purchase_order", tool_names)
 
     def test_03_mcp_tool_execution(self):
-        """Verifies MCP tool call execution with signed identity context."""
+        """Verifies authenticated MCP tool call execution."""
         payload = {
             "tool_name": "get_inventory_summary",
             "arguments": {"low_stock_only": False},

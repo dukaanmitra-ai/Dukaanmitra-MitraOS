@@ -63,6 +63,14 @@ class TestVerticalSlice(unittest.TestCase):
         self.conn.commit()
         self.conn.close()
 
+    def _mcp_ctx(self, role: str = "owner", tenant_id: str = None, human_approved: bool = False) -> VerifiedMcpContext:
+        return VerifiedMcpContext(
+            uid="test_actor_1",
+            role=role,
+            tenant_id=tenant_id or self.biz_a_id,
+            human_approved=human_approved,
+        )
+
     def test_tenant_isolation(self):
         """Shop A cannot access or query products belonging to Shop B."""
         # Querying products for Shop A returns only Shop A products
@@ -72,13 +80,20 @@ class TestVerticalSlice(unittest.TestCase):
         self.assertNotIn(self.prod_b_id, prod_ids_a)
 
         # Cross-tenant MCP access rejection
-        unauth_ctx = VerifiedMcpContext(
-            uid="user_unauth",
-            role="owner",
-            tenant_id="non_existent_or_unauthorized_shop",
-        )
         with self.assertRaises(SecurityPolicyException):
-            execute_mcp_tool("get_inventory_summary", {}, context=unauth_ctx)
+            execute_mcp_tool(
+                "get_inventory_summary",
+                {},
+                context=self._mcp_ctx(tenant_id="non_existent_or_unauthorized_shop"),
+            )
+
+        # Forged tenant_id override in arguments must also be rejected
+        with self.assertRaises(SecurityPolicyException):
+            execute_mcp_tool(
+                "get_inventory_summary",
+                {"tenant_id": self.biz_b_id},
+                context=self._mcp_ctx(tenant_id=self.biz_a_id),
+            )
 
     def test_atomic_sale_and_inventory_ledger(self):
         """Sale, stock movement, outbox event and audit log commit atomically."""
@@ -135,13 +150,12 @@ class TestVerticalSlice(unittest.TestCase):
         self.assertEqual(second_stock, 48)
 
     def test_mcp_stockout_risk_and_evidence(self):
-        """MCP detect_stockout_risk returns verified risk metrics based on safety thresholds."""
+        """MCP detect_stockout_risk returns verified stockout metrics based on safety thresholds."""
         # Set stock below reorder level (quantity=8, reorder_level=10)
         self.conn.execute("UPDATE products SET quantity=8 WHERE id=?", (self.prod_a_id,))
         self.conn.commit()
 
-        owner_ctx = VerifiedMcpContext(uid="owner_a", role="owner", tenant_id=self.biz_a_id)
-        result = execute_mcp_tool("detect_stockout_risk", {}, context=owner_ctx)
+        result = execute_mcp_tool("detect_stockout_risk", {}, context=self._mcp_ctx())
         self.assertEqual(result["at_risk_count"], 1)
         item = result["items_at_risk"][0]
         self.assertEqual(item["product_id"], self.prod_a_id)
@@ -149,50 +163,45 @@ class TestVerticalSlice(unittest.TestCase):
         self.assertEqual(item["recommended_reorder_qty"], 22)
 
     def test_maker_checker_purchase_order_approval(self):
-        """Draft PO cannot be approved by staff; requires verified owner or manager role with human approval."""
-        owner_ctx = VerifiedMcpContext(
-            uid="owner_a",
-            role="owner",
-            tenant_id=self.biz_a_id,
-            human_approved=True,
-        )
-        staff_ctx = VerifiedMcpContext(
-            uid="staff_a",
-            role="staff",
-            tenant_id=self.biz_a_id,
-            human_approved=True,
-        )
+        """Draft PO cannot be approved by staff; requires owner/manager role with human approval."""
         draft = execute_mcp_tool(
             "create_purchase_order_draft",
             {
                 "supplier_name": "Tata Consumer Products",
                 "items": [{"product_id": self.prod_a_id, "quantity": 50, "unit_cost": 18.0}],
             },
-            context=staff_ctx,
+            context=self._mcp_ctx(role="staff"),
         )
         self.assertEqual(draft["status"], "draft")
         po_id = draft["order_id"]
 
-        # Staff approval fails policy check
+        # Staff approval fails role policy check
         with self.assertRaises(SecurityPolicyException):
             execute_mcp_tool(
                 "approve_purchase_order",
                 {"order_id": po_id, "action": "approve"},
-                context=staff_ctx,
+                context=self._mcp_ctx(role="staff", human_approved=True),
             )
 
-        # Owner approval succeeds
+        # Owner approval without explicit human approval returns approval_required
+        pending = execute_mcp_tool(
+            "approve_purchase_order",
+            {"order_id": po_id, "action": "approve"},
+            context=self._mcp_ctx(role="owner", human_approved=False),
+        )
+        self.assertEqual(pending["status"], "approval_required")
+
+        # Owner approval with explicit human approval succeeds
         owner_approval = execute_mcp_tool(
             "approve_purchase_order",
             {"order_id": po_id, "action": "approve"},
-            context=owner_ctx,
+            context=self._mcp_ctx(role="owner", human_approved=True),
         )
         self.assertTrue(owner_approval["success"])
         self.assertEqual(owner_approval["status"], "approved")
 
     def test_gst_invoice_validation(self):
         """Validates GSTIN formatting and calculates intra-state vs inter-state tax breakdown."""
-        owner_ctx = VerifiedMcpContext(uid="owner_a", role="owner", tenant_id=self.biz_a_id)
         # Intra-state (Maharashtra to Maharashtra - 27)
         res_intra = execute_mcp_tool(
             "validate_gst_invoice",
@@ -202,7 +211,7 @@ class TestVerticalSlice(unittest.TestCase):
                 "taxable_value": 1000.0,
                 "gst_rate": 18.0,
             },
-            context=owner_ctx,
+            context=self._mcp_ctx(),
         )
         self.assertTrue(res_intra["valid"])
         tax = res_intra["tax_breakdown"]
@@ -221,7 +230,7 @@ class TestVerticalSlice(unittest.TestCase):
                 "taxable_value": 1000.0,
                 "gst_rate": 18.0,
             },
-            context=owner_ctx,
+            context=self._mcp_ctx(),
         )
         self.assertTrue(res_inter["valid"])
         tax_inter = res_inter["tax_breakdown"]
@@ -231,7 +240,6 @@ class TestVerticalSlice(unittest.TestCase):
 
     def test_gstr2b_reconciliation(self):
         """Matches purchase register against GSTR-2B with mismatch and missing-bill detection."""
-        owner_ctx = VerifiedMcpContext(uid="owner_a", role="owner", tenant_id=self.biz_a_id)
         purchase_register = [
             {"supplier_gstin": "27AAPFU0939F1ZV", "invoice_number": "INV-101", "taxable_value": 5000.0, "tax_amount": 900.0},
             {"supplier_gstin": "07AAAAA0000A1Z5", "invoice_number": "INV-202", "taxable_value": 2000.0, "tax_amount": 360.0},
@@ -249,7 +257,7 @@ class TestVerticalSlice(unittest.TestCase):
                 "purchase_register": purchase_register,
                 "gstr2b_records": gstr2b_download,
             },
-            context=owner_ctx,
+            context=self._mcp_ctx(),
         )
 
         summary = result["summary"]
@@ -261,8 +269,11 @@ class TestVerticalSlice(unittest.TestCase):
 
     def test_compliance_calendar(self):
         """Returns statutory compliance obligations with law citations."""
-        owner_ctx = VerifiedMcpContext(uid="owner_a", role="owner", tenant_id=self.biz_a_id)
-        res = execute_mcp_tool("get_compliance_deadlines", {"financial_year": "2026-27"}, context=owner_ctx)
+        res = execute_mcp_tool(
+            "get_compliance_deadlines",
+            {"financial_year": "2026-27"},
+            context=self._mcp_ctx(),
+        )
         obligations = res["obligations"]
         categories = {o["category"] for o in obligations}
         self.assertIn("GST", categories)
