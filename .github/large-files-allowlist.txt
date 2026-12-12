@@ -1,0 +1,10 @@
+# Explicit allowlist of tracked files larger than 500 KB.
+# Add one repo-relative path per line for intentional runtime assets (e.g., ML models, hero media).
+apps/dukaan-in-next/public/images/hero.png
+apps/mitra-os-web/public/models/hand_landmarker.task
+public/models/hand_landmarker.task
+src/assets/images/kirana_store_demo_hero_1795748117036.jpg
+src/assets/images/merchant_indore_portrait_1795748119580.jpg
+src/assets/images/merchant_jaipur_portrait_1795748116743.jpg
+src/assets/images/merchant_pune_portrait_1795748119455.jpg
+src/assets/images/parchi_handwritten_scan_1795748117883.jpg
