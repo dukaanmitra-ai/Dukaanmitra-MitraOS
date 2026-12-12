@@ -15,7 +15,7 @@ import type { Transaction } from "../../types";
 const ownerCtx: ServerAuthContext = {
   uid: "owner_forecast_1",
   email: "owner@shop.in",
-  role: "owner",
+  role: "client",
   shopId: "shop_alpha",
   status: "active",
   authTimeMs: Date.now() - 10_000,

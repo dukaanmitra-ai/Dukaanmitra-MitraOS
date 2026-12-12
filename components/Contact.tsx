@@ -1,11 +1,21 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useAnalyticsEvent } from "../hooks/useAnalyticsEvent";
+import { LiveRegion } from "./ui/LiveRegion";
 
 const Contact: React.FC = () => {
   const { trackEvent } = useAnalyticsEvent();
   const [formData, setFormData] = useState({ name: "", phone: "", message: "" });
   const [submitted, setSubmitted] = useState(false);
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current) {
+        clearTimeout(resetTimerRef.current);
+      }
+    };
+  }, []);
 
   const localBusinessSchema = {
     "@context": "https://schema.org",
@@ -48,7 +58,10 @@ const Contact: React.FC = () => {
     });
     setSubmitted(true);
     setFormData({ name: "", phone: "", message: "" });
-    setTimeout(() => setSubmitted(false), 5000);
+    if (resetTimerRef.current) {
+      clearTimeout(resetTimerRef.current);
+    }
+    resetTimerRef.current = setTimeout(() => setSubmitted(false), 5000);
   };
 
   return (
@@ -171,12 +184,20 @@ const Contact: React.FC = () => {
             <h2 className="text-3xl font-black text-white italic uppercase">
               Drop a Message
             </h2>
-            {submitted ? (
-              <div className="bg-green-500/10 border border-green-500/20 text-green-400 p-6 rounded-2xl text-center">
-                <p className="font-black uppercase tracking-wider mb-2">Thank You!</p>
-                <p className="text-sm font-medium">We received your request. We'll connect with you on WhatsApp shortly.</p>
-              </div>
-            ) : (
+            <LiveRegion
+              role="status"
+              politeness="polite"
+              atomic
+              className={submitted ? undefined : "m-0"}
+            >
+              {submitted && (
+                <div className="bg-green-500/10 border border-green-500/20 text-green-400 p-6 rounded-2xl text-center">
+                  <p className="font-black uppercase tracking-wider mb-2">Thank You!</p>
+                  <p className="text-sm font-medium">We received your request. We'll connect with you on WhatsApp shortly.</p>
+                </div>
+              )}
+            </LiveRegion>
+            {!submitted && (
               <form className="space-y-4" onSubmit={handleSubmit}>
                 <div>
                   <input

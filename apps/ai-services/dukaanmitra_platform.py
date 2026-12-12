@@ -1,4 +1,4 @@
-﻿"""
+"""
 DukaanMitra Platform Integration Module:
 1. Canonical Domain (dukaanmitra.in) Discovery & Verification
 2. Public Corporate & Merchant Verification System
@@ -108,7 +108,7 @@ class PublicVerificationService:
         biz = cur.execute("""
             SELECT b.*, u.display_name as owner_name 
             FROM businesses b 
-            LEFT JOIN users u ON b.id = u.business_id AND u.role = 'owner'
+            LEFT JOIN users u ON b.id = u.business_id AND u.role IN ('client', 'owner')
             WHERE b.id = ? OR LOWER(b.name) = LOWER(?)
             LIMIT 1
         """, (q, q)).fetchone()
@@ -120,7 +120,7 @@ class PublicVerificationService:
                 biz = cur.execute("""
                     SELECT b.*, u.display_name as owner_name 
                     FROM businesses b 
-                    LEFT JOIN users u ON b.id = u.business_id AND u.role = 'owner'
+                    LEFT JOIN users u ON b.id = u.business_id AND u.role IN ('client', 'owner')
                     WHERE b.id = ? LIMIT 1
                 """, (cred["business_id"],)).fetchone()
 
@@ -252,9 +252,9 @@ class AccessService:
         conn.execute("INSERT INTO businesses VALUES (?, ?, ?, ?, ?)",
                      (bid, req.shop_name, req.business_kind, "INR", now_ts))
 
-        # 2. Create Owner User
+        # 2. Create Owner User (canonical 5-tier 'client' role)
         conn.execute("INSERT INTO users VALUES (?, ?, ?, ?, ?)",
-                     (uid, bid, req.owner_name, "owner", now_ts))
+                     (uid, bid, req.owner_name, "client", now_ts))
 
         # 3. Create Access Credentials
         conn.execute("INSERT INTO merchant_access_credentials VALUES (?, ?, ?, ?, ?, ?)",

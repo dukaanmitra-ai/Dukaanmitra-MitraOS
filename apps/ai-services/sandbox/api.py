@@ -621,7 +621,7 @@ def copilot_generate(
             raise HTTPException(status_code=spe.code, detail=spe.message)
 
         role = (auth_ctx.role or "").strip().lower()
-        if role not in ("super_admin", "finance", "operations", "support", "developer", "owner", "manager", "staff", "operator"):
+        if role not in ("super_admin", "finance", "sales_rep", "delivery_lead", "client"):
             raise HTTPException(status_code=403, detail=f"Role '{auth_ctx.role}' is not authorized to invoke AI copilot.")
 
         guardrail_instruction = (

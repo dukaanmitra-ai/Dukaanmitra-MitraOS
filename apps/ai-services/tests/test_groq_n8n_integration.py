@@ -47,7 +47,7 @@ def _setup_test_user(*, business_id: str, user_id: str, role: str) -> str:
     )
     conn.execute(
         "INSERT OR REPLACE INTO users VALUES (?, ?, ?, ?, ?)",
-        (user_id, business_id, f"User {role}", "owner" if role == "owner" else "manager", now_ts),
+        (user_id, business_id, f"User {role}", role, now_ts),
     )
     conn.execute(
         "INSERT INTO auth_tokens VALUES (?, ?, ?, ?, ?, ?)",
@@ -74,7 +74,7 @@ def test_sandbox_factory_rejects_mock_in_production():
 def test_copilot_generate_calls_groq_llama_33_70b():
     biz_id = f"shop_groq_{uuid.uuid4().hex[:6]}"
     user_id = f"usr_groq_{uuid.uuid4().hex[:6]}"
-    token = _setup_test_user(business_id=biz_id, user_id=user_id, role="owner")
+    token = _setup_test_user(business_id=biz_id, user_id=user_id, role="client")
     captured_payload = {}
 
     class _FakeResponse(io.BytesIO):

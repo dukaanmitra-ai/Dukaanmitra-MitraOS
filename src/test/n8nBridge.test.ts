@@ -13,7 +13,7 @@ const TEST_WEBHOOK_SECRET = "test_n8n_hmac_secret_2026";
 const ownerCtx: ServerAuthContext = {
   uid: "owner_n8n_1",
   email: "owner@shop.in",
-  role: "owner",
+  role: "client",
   shopId: "shop_alpha",
   status: "active",
   authTimeMs: Date.now() - 10_000,

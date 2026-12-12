@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { NextFunction, Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
 
-export type CoreRole = 'owner' | 'staff' | 'franchise_admin' | 'super_admin';
+export type CoreRole = 'super_admin' | 'sales_rep' | 'delivery_lead' | 'finance' | 'client';
 
 export interface CoreAuthContext {
   readonly uid: string;
@@ -17,10 +17,11 @@ export interface CoreAuthenticatedRequest extends Request {
 }
 
 const VALID_ROLES = new Set<CoreRole>([
-  'owner',
-  'staff',
-  'franchise_admin',
   'super_admin',
+  'sales_rep',
+  'delivery_lead',
+  'finance',
+  'client',
 ]);
 
 export function timingSafeEqualStr(a: string, b: string): boolean {
@@ -144,18 +145,6 @@ export function requireStoreAccess(
       return;
     }
 
-    if (ctx.role === 'franchise_admin') {
-      if (options.allowFranchiseRead && !options.requireOwner) {
-        next();
-        return;
-      }
-      res.status(403).json({
-        success: false,
-        error: 'Franchise admin is not authorized for store mutations.',
-      });
-      return;
-    }
-
     const allowedStore = ctx.storeId || ctx.shopId;
     if (!allowedStore || allowedStore !== targetStoreId) {
       res.status(403).json({
@@ -165,10 +154,10 @@ export function requireStoreAccess(
       return;
     }
 
-    if (options.requireOwner && ctx.role !== 'owner') {
+    if (options.requireOwner && ctx.role !== 'client' && ctx.role !== 'finance') {
       res.status(403).json({
         success: false,
-        error: 'Forbidden: shop owner role is required.',
+        error: 'Forbidden: authorized store role is required.',
       });
       return;
     }
@@ -222,10 +211,10 @@ export function requireProductStoreAccess(
         return;
       }
 
-      if (options.requireOwner && ctx.role !== 'owner') {
+      if (options.requireOwner && ctx.role !== 'client') {
         res.status(403).json({
           success: false,
-          error: 'Forbidden: shop owner role is required.',
+          error: 'Forbidden: shop owner (client) role is required.',
         });
         return;
       }

@@ -3,6 +3,19 @@ name: DukaanMitra Cloud-Native & Desktop Release Pipeline
 on:
   push:
     branches: [main]
+    paths:
+      - 'apps/core-engine/**'
+      - 'apps/ai-services/**'
+      - 'apps/whatsapp-gateway/**'
+      - 'apps/mitra-os-web/**'
+      - 'packages/**'
+      - 'server/**'
+      - 'services/**'
+      - 'infra/**'
+      - 'Dockerfile'
+      - 'render.yaml'
+      - 'docker-compose.yml'
+      - '.github/workflows/deploy.yml'
     tags:
       - 'v*'
       - 'desktop-v*'
@@ -23,6 +36,39 @@ env:
   PYTHON_VERSION: '3.11'
 
 jobs:
+  # Detect changed deployment targets
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      render: ${{ steps.filter.outputs.render }}
+      docker: ${{ steps.filter.outputs.docker }}
+    steps:
+      - name: Checkout code
+        if: github.ref_type != 'tag'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed paths
+        id: filter
+        if: github.ref_type != 'tag'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            render:
+              - 'apps/core-engine/**'
+              - 'apps/ai-services/**'
+              - 'apps/whatsapp-gateway/**'
+              - 'packages/**'
+              - 'render.yaml'
+              - 'Dockerfile'
+            docker:
+              - 'Dockerfile'
+              - 'apps/core-engine/**'
+              - 'apps/ai-services/**'
+              - 'apps/whatsapp-gateway/**'
+              - 'packages/**'
+
   # 1. Security, Patch-Script Gate, n8n Validation, Dependency & Secret Scanning, RBAC Checks
   security-and-hygiene:
     name: Security, RBAC, n8n & Secret Scanning
@@ -322,9 +368,12 @@ jobs:
 
   # 5. Deploy to Render (main branch)
   deploy-render:
-    needs: test-and-build
+    needs: [changes, test-and-build]
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.changes.outputs.render == 'true'
+    concurrency:
+      group: deploy-render-production
+      cancel-in-progress: false
 
     steps:
       - name: Checkout code
@@ -342,13 +391,35 @@ jobs:
 
   # 6. Docker Build and Push (GHCR)
   docker-build:
-    needs: test-and-build
+    needs: [changes, test-and-build]
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    if: (github.ref == 'refs/heads/main' && needs.changes.outputs.docker == 'true') || startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: docker-build-ghcr
+      cancel-in-progress: false
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Compute GHCR image tags
+        id: docker_meta
+        shell: bash
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            {
+              echo "tags<<EOF"
+              echo "${IMAGE}:${GITHUB_REF_NAME}"
+              echo "${IMAGE}:${GITHUB_SHA}"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "tags=${IMAGE}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -366,8 +437,6 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
-          tags: |
-            ghcr.io/${{ github.repository }}:latest
-            ghcr.io/${{ github.repository }}:${{ github.sha }}
+          tags: ${{ steps.docker_meta.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

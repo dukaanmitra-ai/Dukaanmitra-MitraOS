@@ -14,13 +14,17 @@ export type N8nEventType = (typeof N8N_EVENT_TYPES)[number];
 
 /**
  * 5-tier RBAC allowlist for n8n workflow triggers and callbacks
- * (super_admin, finance, operations, support, developer + shop owner).
+ * (super_admin, finance, delivery_lead, sales_rep, client).
  */
 export const N8N_ROLE_EVENT_ALLOWLIST: Readonly<
   Record<string, ReadonlySet<N8nEventType>>
 > = {
   super_admin: new Set<N8nEventType>(N8N_EVENT_TYPES),
   finance: new Set<N8nEventType>(N8N_EVENT_TYPES),
+  client: new Set<N8nEventType>(N8N_EVENT_TYPES),
+  delivery_lead: new Set<N8nEventType>(["low_stock_alert", "payment_reminder"]),
+  sales_rep: new Set<N8nEventType>(["low_stock_alert"]),
+  // Legacy role aliases retained for backward-compatible callback verification
   owner: new Set<N8nEventType>(N8N_EVENT_TYPES),
   developer: new Set<N8nEventType>(N8N_EVENT_TYPES),
   operations: new Set<N8nEventType>(["low_stock_alert", "payment_reminder"]),

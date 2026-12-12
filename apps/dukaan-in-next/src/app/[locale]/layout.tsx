@@ -140,7 +140,7 @@ export default async function RootLayout({
   ];
 
   return (
-    <html lang={locale} className="!scroll-smooth" suppressHydrationWarning>
+    <html lang={locale} className="motion-safe:scroll-smooth" suppressHydrationWarning>
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
