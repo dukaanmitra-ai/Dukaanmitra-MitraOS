@@ -26,3 +26,21 @@ whatsapp_auth/
 .wwebjs_cache/
 test_write.txt
 *.local
+
+# Generated static site output & prompt logs
+dist-site/
+migrated_prompt_history/
+
+# Temporary scratch and one-off patch scripts
+patch_*
+patch-*
+patch.js
+patch2.js
+patch.cjs
+fix-*
+fix_*
+enhance-*
+revert.ts
+restore*.ts
+dummy.txt
+
