@@ -33,6 +33,29 @@ import {
   type ShopOnboardingService,
 } from "./types";
 
+import {
+  INVOICE_READ_ROLES,
+  MRR_READ_ROLES,
+  MRR_WRITE_ROLES,
+} from "../../shared/mrrContract";
+
+export function canReadMrr(session: AuthSession | null | undefined): boolean {
+  if (!session || session.status !== "active") return false;
+  const canonical = normalizeRoleToCanonical(session.role);
+  return Boolean(canonical && MRR_READ_ROLES.has(canonical));
+}
+
+export function canMutateMrr(session: AuthSession | null | undefined): boolean {
+  if (!session || session.status !== "active") return false;
+  const canonical = normalizeRoleToCanonical(session.role);
+  return Boolean(canonical && MRR_WRITE_ROLES.has(canonical));
+}
+
+export function canAccessInvoices(session: AuthSession | null | undefined): boolean {
+  if (!session || session.status !== "active") return false;
+  const canonical = normalizeRoleToCanonical(session.role);
+  return Boolean(canonical && INVOICE_READ_ROLES.has(canonical));
+}
 /**
  * Pure session evaluator — validates role, account status, and sessionRevokedAt
  * against Firebase ID token auth_time without touching browser globals or localStorage.
@@ -180,7 +203,7 @@ export function assertShopAccess(
  */
 export function assertAdminAccess(
   session: AuthSession | null | undefined,
-  options: { superAdminOnly?: boolean; allowFinance?: boolean } = {},
+  options: { superAdminOnly?: boolean; allowFinance?: boolean; requireMrrWrite?: boolean } = {},
 ): AuthSession {
   if (!session) {
     throw new AdapterError(
@@ -205,6 +228,14 @@ export function assertAdminAccess(
   }
 
   const canonical = normalizeRoleToCanonical(session.role);
+  if (options.requireMrrWrite && (!canonical || !MRR_WRITE_ROLES.has(canonical))) {
+    throw new AdapterError(
+      "FORBIDDEN",
+      "Finance or Super Admin privileges are required to mutate MRR or billing state.",
+      { details: { role: session.role } },
+    );
+  }
+
   const isAuthorizedFinance = options.allowFinance && canonical === "finance";
   if (canonical !== "super_admin" && !isAuthorizedFinance) {
     throw new AdapterError(

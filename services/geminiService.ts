@@ -9,6 +9,10 @@ import {
   ChatHistoryMessage
 } from "../types";
 import { memoryService } from "./memoryService";
+import {
+  computeTemporalForecast,
+  type TemporalForecastResult,
+} from "../server/services/mrrForecast";
 
 const DUKAAN_MITRA_v2_SYSTEM_PROMPT = `
 Role: DukaanMitra v2.0 "Bharat OS" AI Orchestrator.
@@ -300,7 +304,41 @@ STRICT CONVERSION & SEO ARCHITECTURE:
   return response.text || "";
 };
 
-export const getTemporalForecast = async (_transactions: Transaction[]) => ({ predicted_revenue: [100, 200, 150, 300, 250, 400, 350], confidence_interval: "95%", growth_strategy: "Scaling" });
+export const getTemporalForecast = async (
+  transactions: Transaction[],
+  options?: {
+    shopId?: string;
+    apiBaseUrl?: string;
+    authToken?: string;
+    horizonDays?: number;
+  },
+): Promise<TemporalForecastResult> => {
+  const horizonDays = options?.horizonDays ?? 7;
+
+  if (options?.shopId && options?.apiBaseUrl) {
+    const baseUrl = options.apiBaseUrl.replace(/\/+$/, "");
+    const response = await fetch(`${baseUrl}/api/ai/forecast`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(options.authToken
+          ? { Authorization: `Bearer ${options.authToken}` }
+          : {}),
+      },
+      body: JSON.stringify({
+        shopId: options.shopId,
+        horizonDays,
+        transactions,
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(`MRR forecast endpoint failed with HTTP ${response.status}`);
+    }
+    return (await response.json()) as TemporalForecastResult;
+  }
+
+  return computeTemporalForecast(transactions, horizonDays);
+};
 export const getSystemOptimization = async (_q: string, _s: string) => ({ diagnosis: "Load Balanced", patch_code: "OPTIMIZE_SHARD", impact_analysis: "High", architect_note: "Ready" });
 export const generateOpsDailySummary = async (_s: OpsHealthSnapshot) => ({ latency: "45ms", throughput: 120, errorRate: "0.01%", activeShards: 4, aiAccuracy: "99%", summary: "Stable", cpuLoad: "20%" });
 export const parseImageBill = async (_b: string) => ({ action: 'add_entry' as const, confidence: 0.9, user_message: "Parsed." });

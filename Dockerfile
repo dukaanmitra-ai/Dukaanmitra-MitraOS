@@ -14,7 +14,9 @@ WORKDIR /app
 
 # Install Node.js, SQLite3 and required build tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
     curl \
+    gnupg \
     sqlite3 \
     && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \

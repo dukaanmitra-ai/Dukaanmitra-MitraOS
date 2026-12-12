@@ -18,7 +18,7 @@ service cloud.firestore {
     }
 
     // BEGIN GENERATED RBAC HELPERS (DO NOT EDIT — synced from schema/rbac-policy.json)
-    // Schema v1.0.0 (sha256:911afef1d7bf083e)
+    // Schema v1.0.0 (sha256:193612508d3381e0)
     function canonicalRole(role) {
       return (role in ['super_admin', 'sales_rep', 'delivery_lead', 'finance', 'client'] ? role : '');
     }

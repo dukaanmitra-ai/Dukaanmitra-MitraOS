@@ -26,6 +26,15 @@ def get_model(provider: Optional[str] = None) -> BaseAIModel:
     if selected_provider == "vertex":
         return VertexModel()
     if selected_provider == "mock":
+        if config.is_production():
+            raise ModelProviderError(
+                provider="mock",
+                message=(
+                    "MODEL_PROVIDER='mock' is forbidden in production. "
+                    "Configure MODEL_PROVIDER='groq' with GROQ_API_KEY."
+                ),
+                status_code=503,
+            )
         return MockModel()
 
     raise ModelProviderError(

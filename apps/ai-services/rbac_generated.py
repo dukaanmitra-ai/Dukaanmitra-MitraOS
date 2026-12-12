@@ -1,6 +1,6 @@
 """
 AUTO-GENERATED FILE — DO NOT EDIT MANUALLY
-Source: schema/rbac-policy.json (v1.0.0, sha256:911afef1d7bf083e)
+Source: schema/rbac-policy.json (v1.0.0, sha256:193612508d3381e0)
 Regenerate via: npm run rbac:generate
 """
 

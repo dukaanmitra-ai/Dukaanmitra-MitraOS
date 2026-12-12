@@ -18,7 +18,7 @@ service cloud.firestore {
     }
 
     // BEGIN GENERATED RBAC HELPERS (DO NOT EDIT — synced from schema/rbac-policy.json)
-    // Schema v1.0.0 (sha256:911afef1d7bf083e)
+    // Schema v1.0.0 (sha256:193612508d3381e0)
     function canonicalRole(role) {
       return (role in ['super_admin', 'sales_rep', 'delivery_lead', 'finance', 'client'] ? role : '');
     }
@@ -186,6 +186,16 @@ service cloud.firestore {
 
     match /metrics/{docId=**} {
       allow read: if isSuperAdmin() || isSalesRep() || isFinance();
+      allow write: if false;
+    }
+
+    match /metrics_history/{period} {
+      allow read: if isSuperAdmin() || isSalesRep() || isFinance();
+      allow write: if false;
+    }
+
+    match /invoices/{invoiceId} {
+      allow read: if isSuperAdmin() || isFinance();
       allow write: if false;
     }
 

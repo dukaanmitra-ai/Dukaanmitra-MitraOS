@@ -10,6 +10,7 @@ import {
   type CanonicalRole,
 } from './rbac.generated';
 
+export type LoopRole = CanonicalRole;
 export type CoreRole = AcceptedRole;
 export type { CanonicalRole };
 
@@ -26,6 +27,28 @@ export interface CoreAuthenticatedRequest extends Request {
   rawBody?: Buffer;
 }
 
+export function normalizeToLoopRole(role: CoreRole): LoopRole {
+  return normalizeRoleToCanonical(role) ?? 'client';
+}
+
+export function signCoreAuthContext(
+  ctx: { uid: string; role: CoreRole; shopId?: string | null; storeId?: string | null; exp?: number },
+  secret = process.env.CORE_ENGINE_INTERNAL_SECRET || '',
+): { encodedContext: string; signature: string } {
+  const payload = {
+    uid: ctx.uid,
+    role: ctx.role,
+    shopId: ctx.shopId ?? ctx.storeId ?? null,
+    storeId: ctx.storeId ?? ctx.shopId ?? null,
+    exp: ctx.exp ?? Math.floor(Date.now() / 1000) + 60,
+  };
+  const encodedContext = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', secret.trim())
+    .update(encodedContext)
+    .digest('hex');
+  return { encodedContext, signature };
+}
 export function timingSafeEqualStr(a: string, b: string): boolean {
   if (!a || !b) return false;
   const bufA = Buffer.from(a, 'utf8');
