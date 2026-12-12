@@ -104,6 +104,19 @@ export default function BusinessesTable() {
         startTransition(async () => {
             try {
                 await updateShopStatus(firestore, { id: currentUser.uid, role: actorRole }, shopToSuspend.id, newStatus);
+                if (typeof currentUser.getIdToken === 'function') {
+                    try {
+                        const idToken = await currentUser.getIdToken();
+                        await fetch('/api/admin/reconcile-metrics', {
+                            method: 'POST',
+                            headers: {
+                                Authorization: `Bearer ${idToken}`,
+                            },
+                        });
+                    } catch (reconcileError) {
+                        console.warn('Metrics reconciliation call failed after status update:', reconcileError);
+                    }
+                }
                 toast({
                     title: 'Success',
                     description: `Business has been ${newStatus}.`,

@@ -118,6 +118,7 @@ export type GlobalMetrics = {
   totalShops: number;
   trialToPaidConversionRate: number;
   updatedAt: any;
+  lastReconciledAt?: any;
 };
 
 export type ShopInsight = {

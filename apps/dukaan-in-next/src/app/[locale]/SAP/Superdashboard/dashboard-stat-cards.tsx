@@ -28,28 +28,39 @@ export default function DashboardStatCards() {
     );
   }
 
+  const formatTimestamp = (value: any): string | null => {
+    if (!value) return null;
+    const date = typeof value?.toDate === 'function' ? value.toDate() : new Date(value);
+    if (Number.isNaN(date.getTime())) return null;
+    return date.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+  };
+
+  const lastReconciledLabel = formatTimestamp(metrics.lastReconciledAt ?? metrics.updatedAt);
+
   const stats = [
     {
       title: "Total Revenue (MRR)",
-      value: `₹${metrics.mrr?.toLocaleString('en-IN')}`,
+      value: `₹${(metrics.mrr ?? 0).toLocaleString('en-IN')}`,
       icon: <DollarSign className="text-success h-4 w-4" />,
-      desc: "Combined platform revenue"
+      desc: lastReconciledLabel
+        ? `Reconciled ${lastReconciledLabel}`
+        : "Combined platform revenue"
     },
     {
       title: "Active Shops",
-      value: metrics.activeSubscriptions + metrics.activeTrials,
+      value: (metrics.activeSubscriptions ?? 0) + (metrics.activeTrials ?? 0),
       icon: <ShieldCheck className="text-primary h-4 w-4" />,
-      desc: `${metrics.activeSubscriptions} Paid, ${metrics.activeTrials} Trial`
+      desc: `${metrics.activeSubscriptions ?? 0} Paid, ${metrics.activeTrials ?? 0} Trial`
     },
     {
       title: "Conversion Rate",
-      value: `${metrics.trialToPaidConversionRate?.toFixed(1)}%`,
+      value: `${(metrics.trialToPaidConversionRate ?? 0).toFixed(1)}%`,
       icon: <TrendingUp className="text-accent h-4 w-4" />,
       desc: "Trial to Paid conversion"
     },
     {
       title: "Platform Scale",
-      value: metrics.totalShops,
+      value: metrics.totalShops ?? 0,
       icon: <Zap className="text-yellow-500 h-4 w-4" />,
       desc: "Total registered businesses"
     }

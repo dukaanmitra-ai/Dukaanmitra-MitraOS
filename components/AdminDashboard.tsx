@@ -78,8 +78,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     (acc, s) => acc + (s.totalRecoveryInr || 0),
     0,
   );
-  const totalMrr =
-    metrics?.mrr ?? shops.reduce((acc, s) => acc + (s.mrr || 0), 0);
+  const formattedMrr = metrics
+    ? `₹${metrics.mrr.toLocaleString("en-IN")}`
+    : "Unavailable";
+  const lastReconciledTimestamp =
+    metrics?.lastReconciledAtMs ?? metrics?.updatedAtMs ?? null;
+  const formattedLastReconciled = lastReconciledTimestamp
+    ? new Date(lastReconciledTimestamp).toLocaleString("en-IN", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      })
+    : null;
+  const conversionPercent = metrics
+    ? Math.min(100, Math.max(0, metrics.trialToPaidConversionRate))
+    : 0;
 
   const filteredShops = shops.filter(
     (s) =>
@@ -132,6 +144,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </h1>
             <p className="text-gray-500 font-medium">
               DukaanMitra Platform Overview (mvp1-aafa3)
+              {formattedLastReconciled
+                ? ` · Last reconciled: ${formattedLastReconciled}`
+                : " · Global telemetry not yet initialized"}
             </p>
           </div>
         </div>
@@ -159,13 +174,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         />
         <StatWidget
           label="Platform MRR"
-          value={`₹${totalMrr.toLocaleString()}`}
+          value={formattedMrr}
           icon={<IndianRupee size={24} />}
           color="rose"
         />
         <StatWidget
           label="Active Subscriptions"
-          value={metrics?.activeSubscriptions ?? shops.filter((s) => s.status === "active").length}
+          value={metrics ? metrics.activeSubscriptions : "—"}
           icon={<ArrowUpRight size={24} />}
           color="amber"
         />
@@ -266,14 +281,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-[0.2em] text-slate-400 leading-none">
                   <span>Trial → Paid Conversion</span>
                   <span className="text-emerald-500 font-black">
-                    {metrics ? `${Math.round(metrics.trialToPaidConversionRate * 100)}%` : "—"}
+                    {metrics ? `${conversionPercent.toFixed(1)}%` : "—"}
                   </span>
                 </div>
                 <div className="h-4 bg-slate-100 rounded-full overflow-hidden p-1 shadow-inner">
                   <div
                     className="h-full bg-indigo-600 rounded-full shadow-lg shadow-indigo-100"
                     style={{
-                      width: `${Math.min(100, Math.round((metrics?.trialToPaidConversionRate ?? 0) * 100))}%`,
+                      width: `${Math.round(conversionPercent)}%`,
                     }}
                   />
                 </div>

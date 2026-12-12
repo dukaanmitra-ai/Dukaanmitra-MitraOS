@@ -38,6 +38,11 @@ import {
   type PaymentPersistenceAdapter,
 } from "./security/payments";
 import {
+  reconcileGlobalMetrics,
+  verifyCronSecret,
+  type ReconcileGlobalMetricsResult,
+} from "./security/metricsReconciliation";
+import {
   provisionShopForUser,
   type OnboardingStoreAdapter,
 } from "./security/shopOnboarding";
@@ -48,6 +53,8 @@ export interface ApiRouterDeps {
   onboardingStore?: OnboardingStoreAdapter;
   paymentGateway?: PaymentGatewayClient;
   paymentPersistence?: PaymentPersistenceAdapter;
+  reconcileMetrics?: () => Promise<ReconcileGlobalMetricsResult>;
+  cronSecret?: string;
   webhookSecret?: string;
   auditSink?: AuditSink;
   allowedOrigins?: Set<string>;
@@ -375,6 +382,84 @@ export function mountHardenedApiRoutes(
       }
     },
   );
+
+  app.post(
+    "/api/admin/reconcile-metrics",
+    authenticateRequest({ deps: deps.authDeps }),
+    createRateLimitMiddleware(
+      { keyPrefix: "admin_reconcile_metrics", windowMs: 60_000, maxRequests: 10 },
+      rateLimiter,
+    ),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const ctx = requirePlatformAdmin(req.authContext);
+        const runner = deps.reconcileMetrics ?? (() => reconcileGlobalMetrics());
+        const result = await runner();
+        await recordSecurityAudit(
+          {
+            actorId: ctx.uid,
+            actorRole: ctx.role,
+            action: "metrics:reconcile:manual",
+            targetType: "metrics",
+            targetId: "global",
+            outcome: "ALLOW",
+            metadata: {
+              shopsProcessed: result.shopsProcessed,
+              expiredShopsTransitioned: result.expiredShopsTransitioned,
+              mrr: result.mrr,
+            },
+          },
+          deps.auditSink,
+        );
+        return res.status(200).json(result);
+      } catch (error) {
+        return sendSafeError(res, error);
+      }
+    },
+  );
+
+  const handleCronReconcile = async (req: Request, res: Response) => {
+    try {
+      const authHeader = req.header("authorization") ?? "";
+      const providedSecret = authHeader.startsWith("Bearer ")
+        ? authHeader.slice("Bearer ".length)
+        : req.header("x-cron-secret");
+      const expectedSecret = deps.cronSecret ?? process.env.CRON_SECRET;
+
+      if (!verifyCronSecret(providedSecret, expectedSecret)) {
+        throw new ServerSecurityError(
+          401,
+          "UNAUTHORIZED_CRON",
+          "Invalid or missing cron authorization secret.",
+        );
+      }
+
+      const runner = deps.reconcileMetrics ?? (() => reconcileGlobalMetrics());
+      const result = await runner();
+      await recordSecurityAudit(
+        {
+          actorId: "system_cron",
+          actorRole: "cron",
+          action: "metrics:reconcile:scheduled",
+          targetType: "metrics",
+          targetId: "global",
+          outcome: "ALLOW",
+          metadata: {
+            shopsProcessed: result.shopsProcessed,
+            expiredShopsTransitioned: result.expiredShopsTransitioned,
+            mrr: result.mrr,
+          },
+        },
+        deps.auditSink,
+      );
+      return res.status(200).json(result);
+    } catch (error) {
+      return sendSafeError(res, error);
+    }
+  };
+
+  app.get("/api/cron/reconcile-metrics", handleCronReconcile);
+  app.post("/api/cron/reconcile-metrics", handleCronReconcile);
 
   // --------------------------------------------------------------------------
   // 4. Hardened Subscription Order Creation & Razorpay Webhook Verification

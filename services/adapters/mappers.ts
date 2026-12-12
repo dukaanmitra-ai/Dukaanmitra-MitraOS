@@ -629,6 +629,7 @@ export function mapGlobalMetricsDoc(
     totalShops: safeFiniteNumber(data.totalShops, 0),
     trialToPaidConversionRate: safeFiniteNumber(data.trialToPaidConversionRate, 0),
     updatedAtMs: toMillis(data.updatedAt),
+    lastReconciledAtMs: toMillis(data.lastReconciledAt) ?? toMillis(data.updatedAt),
   };
 }
 
@@ -642,7 +643,12 @@ export function mapOrderDoc(docId: string, rawData: unknown): SubscriptionOrder 
     );
   }
   const status = data.status;
-  if (status !== "created" && status !== "paid") {
+  if (
+    status !== "created" &&
+    status !== "paid" &&
+    status !== "refunded" &&
+    status !== "cancelled"
+  ) {
     throw new AdapterError(
       "INVALID_SCHEMA",
       `Invalid order status "${String(status)}" on order "${docId}".`,

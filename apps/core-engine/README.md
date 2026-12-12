@@ -8,10 +8,10 @@ DukaanMitra is an engineering project focused on turning everyday retail workflo
 
 | Metric | Current status |
 |---|---|
-| Stage | Pilot / Pre-revenue |
-| Active Stores | Not yet measured |
-| Paying Stores | Not yet measured |
-| MRR | Not yet measured |
+| Stage | Pilot / Live Billing Telemetry |
+| Active Stores | Live via Firestore `metrics/global` (`activeSubscriptions` + `activeTrials`) |
+| Paying Stores | Live via Firestore `metrics/global` (`activeSubscriptions`) |
+| MRR | Live via Firestore `metrics/global` (transactional Razorpay webhooks + scheduled reconciliation) |
 | Monthly Transactions | Not yet measured |
 | Retention | Not yet measured |
 

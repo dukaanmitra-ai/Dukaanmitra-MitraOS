@@ -34,31 +34,41 @@ export default function RevenuePage() {
     );
   }
 
+  const formatTimestamp = (value: any): string | null => {
+    if (!value) return null;
+    const date = typeof value?.toDate === 'function' ? value.toDate() : new Date(value);
+    if (Number.isNaN(date.getTime())) return null;
+    return date.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+  };
+
+  const lastReconciledLabel = formatTimestamp(metrics.lastReconciledAt ?? metrics.updatedAt);
+  const safeTotalShops = metrics.totalShops > 0 ? metrics.totalShops : 1;
+
   const stats = [
     {
       title: "Monthly Recurring Revenue (MRR)",
-      value: `₹${metrics.mrr?.toLocaleString('en-IN')}`,
+      value: `₹${(metrics.mrr ?? 0).toLocaleString('en-IN')}`,
       description: "Total subscription value of active shops.",
       icon: <DollarSign className="text-success" />,
       trend: "up"
     },
     {
       title: "Active Subscriptions",
-      value: metrics.activeSubscriptions,
+      value: metrics.activeSubscriptions ?? 0,
       description: "Paying businesses currently on the platform.",
       icon: <CreditCard className="text-primary" />,
       trend: "up"
     },
     {
       title: "Conversion Rate",
-      value: `${metrics.trialToPaidConversionRate?.toFixed(1)}%`,
+      value: `${(metrics.trialToPaidConversionRate ?? 0).toFixed(1)}%`,
       description: "Trials successfully converted to paid plans.",
       icon: <TrendingUp className="text-accent" />,
       trend: "stable"
     },
     {
       title: "Total Shops",
-      value: metrics.totalShops,
+      value: metrics.totalShops ?? 0,
       description: "Total registered businesses (Active + Trial + Cancelled).",
       icon: <Users className="text-muted-foreground" />,
       trend: "up"
@@ -70,7 +80,10 @@ export default function RevenuePage() {
       <div className="flex justify-between items-end">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Revenue Dashboard</h1>
-          <p className="text-muted-foreground">Platform-wide financial health and subscription metrics.</p>
+          <p className="text-muted-foreground">
+            Platform-wide financial health and subscription metrics.
+            {lastReconciledLabel ? ` Last reconciled: ${lastReconciledLabel}` : ''}
+          </p>
         </div>
         <Badge variant="outline" className="font-mono">Schema v{metrics.version}</Badge>
       </div>
@@ -114,7 +127,7 @@ export default function RevenuePage() {
               <div className="h-2 w-full bg-secondary rounded-full overflow-hidden">
                 <div 
                   className="h-full bg-primary" 
-                  style={{ width: `${(metrics.activeSubscriptions / metrics.totalShops) * 100}%` }}
+                  style={{ width: `${(metrics.activeSubscriptions / safeTotalShops) * 100}%` }}
                 />
               </div>
             </div>
@@ -126,7 +139,7 @@ export default function RevenuePage() {
               <div className="h-2 w-full bg-secondary rounded-full overflow-hidden">
                 <div 
                   className="h-full bg-accent" 
-                  style={{ width: `${(metrics.activeTrials / metrics.totalShops) * 100}%` }}
+                  style={{ width: `${(metrics.activeTrials / safeTotalShops) * 100}%` }}
                 />
               </div>
             </div>
@@ -155,7 +168,7 @@ export default function RevenuePage() {
               <p className="font-bold text-accent flex items-center gap-2">
                 <CreditCard size={16}/> Churn Alert
               </p>
-              <p className="text-muted-foreground mt-1">Churned shops represent {((metrics.churnedShops / metrics.totalShops) * 100).toFixed(1)}% of total volume. Analyze 'At-Risk' customers in the Grahak AI module.</p>
+              <p className="text-muted-foreground mt-1">Churned shops represent {((metrics.churnedShops / safeTotalShops) * 100).toFixed(1)}% of total volume. Analyze 'At-Risk' customers in the Grahak AI module.</p>
             </div>
           </CardContent>
         </Card>
