@@ -742,16 +742,16 @@ describe("Transactional Webhook MRR Writes & Scheduled Reconciliation", () => {
     expect(await adminOk.json()).toMatchObject({ success: true, mrr: 4999 });
   });
 
-  it("preserves Firestore security rules blocking client writes to metrics/global and owner writes to shops/{shopId}.mrr", () => {
+  it("preserves Firestore security rules blocking client writes to metrics/global and client writes to shops/{shopId}.mrr", () => {
     for (const relPath of ["firestore.rules", "apps/dukaan-in-next/firestore.rules"]) {
       const rules = fs.readFileSync(path.join(process.cwd(), relPath), "utf8");
       // Metrics collection strictly read-only for clients
       expect(rules).toMatch(
-        /match \/metrics\/\{docId=\*\*\}\s*\{\s*allow read:\s*if isPlatformAdmin\(\);\s*allow write:\s*if false;\s*\}/,
+        /match \/metrics\/\{docId=\*\*\}\s*\{\s*allow read:\s*if isSuperAdmin\(\) \|\| isSalesRep\(\) \|\| isFinance\(\);\s*allow write:\s*if false;\s*\}/,
       );
-      // Shop owner update strictly forbids mrr, plan, status
+      // Shop client update strictly forbids mrr, plan, status
       expect(rules).toMatch(
-        /function isValidShopOwnerUpdate\(\)[\s\S]*?!diff\.affectedKeys\(\)\.hasAny\(\[[\s\S]*?'plan',\s*'status',\s*'mrr'/,
+        /function isValidShopClientUpdate\(\)[\s\S]*?!diff\.affectedKeys\(\)\.hasAny\(\[[\s\S]*?'plan',\s*'status',\s*'mrr'/,
       );
     }
   });

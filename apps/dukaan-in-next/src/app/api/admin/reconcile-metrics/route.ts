@@ -5,15 +5,15 @@ import { NextAuthError, verifyNextRequestAuth } from '@/lib/server-auth';
 export const dynamic = 'force-dynamic';
 
 /**
- * Server-side metrics reconciliation trigger for Super Admin / Franchise Admin.
+ * Server-side metrics reconciliation trigger for Super Admin / Finance.
  * Called after manual MRR or shop status overrides so `metrics/global` reflects changes immediately.
  */
 export async function POST(request: NextRequest) {
   try {
     const auth = await verifyNextRequestAuth(request);
-    if (auth.role !== 'super_admin' && auth.role !== 'franchise_admin') {
+    if (auth.role !== 'super_admin' && auth.role !== 'finance') {
       return NextResponse.json(
-        { success: false, error: 'Forbidden: platform admin privileges required' },
+        { success: false, error: 'Forbidden: platform admin or finance privileges required' },
         { status: 403 },
       );
     }

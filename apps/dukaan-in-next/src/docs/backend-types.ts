@@ -18,7 +18,9 @@ export type UserProfile = {
   photoURL?: string; // "uri"
   createdAt: any;
   shopId?: string;
-  role: "owner" | "staff" | "franchise_admin" | "super_admin";
+  role: "super_admin" | "sales_rep" | "delivery_lead" | "finance" | "client";
+  tenantId?: string | null;
+  tierVersion?: number;
   status: "active" | "pending" | "suspended";
   lastLogin?: any;
 };

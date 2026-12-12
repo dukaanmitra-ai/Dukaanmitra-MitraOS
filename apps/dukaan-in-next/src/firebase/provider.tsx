@@ -160,29 +160,29 @@ export const useFirebase = (): FirebaseContextState => {
     return context;
 };
 
-/** Hook to access Firebase Auth instance. Throws if unavailable. */
+/** Hook to access Firebase Auth instance. Returns null when Firebase is not configured (e.g. during static prerendering). */
 export const useAuth = (): Auth => {
   const { auth, areServicesAvailable } = useFirebase();
   if (!areServicesAvailable || !auth) {
-    throw new Error('Firebase Auth is not available in the current context.');
+    return null as unknown as Auth;
   }
   return auth;
 };
 
-/** Hook to access Firestore instance. Throws if unavailable. */
+/** Hook to access Firestore instance. Returns null when Firebase is not configured (e.g. during static prerendering). */
 export const useFirestore = (): Firestore => {
   const { firestore, areServicesAvailable } = useFirebase();
   if (!areServicesAvailable || !firestore) {
-    throw new Error('Firestore is not available in the current context.');
+    return null as unknown as Firestore;
   }
   return firestore;
 };
 
-/** Hook to access Firebase App instance. Throws if unavailable. */
+/** Hook to access Firebase App instance. Returns null when Firebase is not configured (e.g. during static prerendering). */
 export const useFirebaseApp = (): FirebaseApp => {
   const { firebaseApp, areServicesAvailable } = useFirebase();
   if (!areServicesAvailable || !firebaseApp) {
-    throw new Error('Firebase App is not available in the current context.');
+    return null as unknown as FirebaseApp;
   }
   return firebaseApp;
 };
@@ -190,7 +190,13 @@ export const useFirebaseApp = (): FirebaseApp => {
 type MemoFirebase <T> = T & {__memo?: boolean};
 
 export function useMemoFirebase<T>(factory: () => T, deps: DependencyList): T | (MemoFirebase<T>) {
-  const memoized = useMemo(factory, deps);
+  const memoized = useMemo(() => {
+    try {
+      return factory();
+    } catch {
+      return null as unknown as T;
+    }
+  }, deps);
   
   if(typeof memoized !== 'object' || memoized === null) return memoized;
   (memoized as MemoFirebase<T>).__memo = true;
