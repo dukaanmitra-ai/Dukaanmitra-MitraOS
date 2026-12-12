@@ -21,39 +21,15 @@ import { auth } from "../firebase";
 import { signInWithPopup, GoogleAuthProvider, signInWithEmailAndPassword } from "firebase/auth";
 
 interface LoginPageProps {
-  onLoginSuccess?: (role: "merchant" | "superadmin", storeId?: string) => void;
+  onLoginSuccess?: () => void;
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   const navigate = useNavigate();
-  const location = useLocation();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const handleInstantDemoLogin = (roleType: "merchant" | "superadmin") => {
-    localStorage.setItem("dm_demo_auth", JSON.stringify({
-      authenticated: true,
-      role: roleType,
-      storeId: "sharma-kirana-demo",
-      user: {
-        displayName: roleType === "merchant" ? "Sharma Ji (Kirana Store)" : "DukaanMitra Lead Engineer",
-        email: roleType === "merchant" ? "sharma.kirana@dukaanmitra.in" : "admin@dukaanmitra.in",
-        uid: roleType === "merchant" ? "usr_demo_merchant_1" : "usr_demo_admin_1"
-      }
-    }));
-
-    if (onLoginSuccess) {
-      onLoginSuccess(roleType, "sharma-kirana-demo");
-    }
-
-    if (roleType === "superadmin") {
-      navigate("/bible");
-    } else {
-      navigate("/dashboard");
-    }
-  };
 
   const handleGoogleLogin = async () => {
     setLoading(true);
@@ -61,13 +37,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
     try {
       const provider = new GoogleAuthProvider();
       await signInWithPopup(auth, provider);
+      if (onLoginSuccess) onLoginSuccess();
       navigate("/dashboard");
     } catch (err: any) {
       console.warn("Google sign in notice:", err);
       if (err.code === "auth/unauthorized-domain") {
-        setErrorMsg("Domain authentication pending in Firebase console. Please use 1-Click Instant Demo Login below.");
+        setErrorMsg("Domain authentication pending in Firebase console. Please sign in with your verified credentials.");
       } else {
-        setErrorMsg(err.message || "Sign-in failed. Please use 1-Click Instant Demo Login.");
+        setErrorMsg(err.message || "Sign-in failed. Please try again.");
       }
     } finally {
       setLoading(false);
@@ -84,9 +61,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
     setErrorMsg(null);
     try {
       await signInWithEmailAndPassword(auth, email, password);
+      if (onLoginSuccess) onLoginSuccess();
       navigate("/dashboard");
     } catch (err: any) {
-      setErrorMsg(err.message || "Invalid credentials. Use 1-Click Demo Login to preview.");
+      setErrorMsg(err.message || "Invalid credentials. Please check your email and password.");
     } finally {
       setLoading(false);
     }
@@ -114,38 +92,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
           <p className="text-xs text-slate-400 font-medium">
             Universal AI Business OS for Bharat MSMEs • <span className="text-indigo-400">dukaanmitra.in</span>
           </p>
-        </div>
-
-        {/* 1-Click Instant Access Banner (Primary Recommended Path) */}
-        <div className="bg-gradient-to-br from-indigo-950 via-slate-900 to-indigo-900 border-2 border-indigo-500/50 rounded-2xl p-6 space-y-4 shadow-2xl shadow-indigo-500/10">
-          <div className="flex items-center gap-2 text-indigo-400">
-            <Sparkles className="w-5 h-5 animate-pulse" />
-            <h2 className="text-sm font-black uppercase tracking-wider text-white">
-              Instant 1-Click Demo Access
-            </h2>
-          </div>
-          <p className="text-xs text-slate-300">
-            No signup or password required! Explore the full production merchant console, inventory insights, and digital Khata instantly:
-          </p>
-
-          <div className="space-y-2.5 pt-1">
-            <button
-              onClick={() => handleInstantDemoLogin("merchant")}
-              className="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/30 hover:scale-[1.02] transition-all"
-            >
-              <Store className="w-4 h-4" />
-              <span>Launch Demo Merchant Dashboard</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-
-            <button
-              onClick={() => handleInstantDemoLogin("superadmin")}
-              className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 border border-slate-700 transition-all"
-            >
-              <Crown className="w-4 h-4 text-amber-400" />
-              <span>SuperAdmin & Engineering Bible</span>
-            </button>
-          </div>
         </div>
 
         {/* Traditional Auth Form (Email / Google) */}

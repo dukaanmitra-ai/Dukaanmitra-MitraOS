@@ -25,6 +25,7 @@ from .schemas import (
 from .config import config
 from .agents.registry import AGENTS, list_registered_agents
 from .security.policy import APPROVER_ROLES, evaluate_request
+from rbac_contract import resolve_role
 from .providers.factory import get_model
 from . import store
 
@@ -254,10 +255,10 @@ def decide_approval_ticket(
 ):
     """
     Records a maker-checker approval or rejection decision for a persisted sandbox approval ticket.
-    Restricted to super_admin, finance, and owner roles; rejects self-approval and duplicate decisions.
+    Restricted to canonical approver roles (super_admin, finance, client); rejects self-approval and duplicate decisions.
     """
-    caller_role = (auth_ctx.role or "").strip().lower()
-    if caller_role not in APPROVER_ROLES:
+    caller_role = resolve_role(auth_ctx.role)
+    if not caller_role or caller_role not in APPROVER_ROLES:
         raise HTTPException(
             status_code=403,
             detail=f"Role '{auth_ctx.role}' is not authorized to decide approval tickets. Required: {sorted(APPROVER_ROLES)}",

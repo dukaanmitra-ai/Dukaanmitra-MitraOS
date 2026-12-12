@@ -1,8 +1,14 @@
 import crypto from 'crypto';
 import { NextFunction, Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
+import {
+  CanonicalRole,
+  isCrossTenantReadRole,
+  isStoreOwnerRole,
+  resolveRole,
+} from '../../../../../packages/rbac-contract';
 
-export type CoreRole = 'owner' | 'staff' | 'franchise_admin' | 'super_admin';
+export type CoreRole = CanonicalRole;
 
 export interface CoreAuthContext {
   readonly uid: string;
@@ -15,13 +21,6 @@ export interface CoreAuthenticatedRequest extends Request {
   coreAuth?: CoreAuthContext;
   rawBody?: Buffer;
 }
-
-const VALID_ROLES = new Set<CoreRole>([
-  'owner',
-  'staff',
-  'franchise_admin',
-  'super_admin',
-]);
 
 export function timingSafeEqualStr(a: string, b: string): boolean {
   if (!a || !b) return false;
@@ -66,7 +65,8 @@ export function verifySignedCoreContext(
     };
 
     if (typeof parsed.uid !== 'string' || !parsed.uid.trim()) return null;
-    if (typeof parsed.role !== 'string' || !VALID_ROLES.has(parsed.role as CoreRole)) {
+    const resolvedRole = resolveRole(parsed.role);
+    if (!resolvedRole) {
       return null;
     }
     if (typeof parsed.exp !== 'number' || parsed.exp * 1000 <= nowMs) {
@@ -84,7 +84,7 @@ export function verifySignedCoreContext(
 
     return Object.freeze({
       uid: parsed.uid.trim(),
-      role: parsed.role as CoreRole,
+      role: resolvedRole,
       shopId,
       storeId,
     });
@@ -144,19 +144,16 @@ export function requireStoreAccess(
       return;
     }
 
-    if (ctx.role === 'franchise_admin') {
-      if (options.allowFranchiseRead && !options.requireOwner) {
-        next();
-        return;
-      }
-      res.status(403).json({
-        success: false,
-        error: 'Franchise admin is not authorized for store mutations.',
-      });
+    const allowedStore = ctx.storeId || ctx.shopId;
+    if (
+      isCrossTenantReadRole(ctx.role) &&
+      options.allowFranchiseRead &&
+      !options.requireOwner
+    ) {
+      next();
       return;
     }
 
-    const allowedStore = ctx.storeId || ctx.shopId;
     if (!allowedStore || allowedStore !== targetStoreId) {
       res.status(403).json({
         success: false,
@@ -165,10 +162,10 @@ export function requireStoreAccess(
       return;
     }
 
-    if (options.requireOwner && ctx.role !== 'owner') {
+    if (options.requireOwner && !isStoreOwnerRole(ctx.role)) {
       res.status(403).json({
         success: false,
-        error: 'Forbidden: shop owner role is required.',
+        error: 'Forbidden: shop owner (client) or super_admin role is required.',
       });
       return;
     }
@@ -222,10 +219,10 @@ export function requireProductStoreAccess(
         return;
       }
 
-      if (options.requireOwner && ctx.role !== 'owner') {
+      if (options.requireOwner && !isStoreOwnerRole(ctx.role)) {
         res.status(403).json({
           success: false,
-          error: 'Forbidden: shop owner role is required.',
+          error: 'Forbidden: shop owner (client) or super_admin role is required.',
         });
         return;
       }

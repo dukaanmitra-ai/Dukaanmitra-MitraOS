@@ -46,11 +46,11 @@ def _seed_tenant_users():
     conn.execute("INSERT INTO businesses VALUES(?,?,?,?,?)", (biz_a, "Sandbox Shop A", "retail", "INR", now_ts))
     conn.execute("INSERT INTO businesses VALUES(?,?,?,?,?)", (biz_b, "Sandbox Shop B", "retail", "INR", now_ts))
 
-    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_owner, biz_a, "Owner A", "owner", now_ts))
-    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_finance, biz_a, "Finance A", "manager", now_ts))
-    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_staff, biz_a, "Staff A", "staff", now_ts))
-    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_viewer, biz_a, "Viewer A", "viewer", now_ts))
-    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_other, biz_b, "Owner B", "owner", now_ts))
+    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_owner, biz_a, "Client A", "client", now_ts))
+    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_finance, biz_a, "Finance A", "finance", now_ts))
+    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_staff, biz_a, "Sales Rep A", "sales_rep", now_ts))
+    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_viewer, biz_a, "Delivery Lead A", "delivery_lead", now_ts))
+    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_other, biz_b, "Client B", "client", now_ts))
 
     tokens = {
         "owner": f"tok_owner_{uuid.uuid4().hex}",
@@ -61,12 +61,12 @@ def _seed_tenant_users():
         "expired": f"tok_exp_{uuid.uuid4().hex}",
     }
 
-    conn.execute("INSERT INTO auth_tokens VALUES(?,?,?,?,?,?)", (tokens["owner"], user_owner, biz_a, "owner", exp_future, now_ts))
+    conn.execute("INSERT INTO auth_tokens VALUES(?,?,?,?,?,?)", (tokens["owner"], user_owner, biz_a, "client", exp_future, now_ts))
     conn.execute("INSERT INTO auth_tokens VALUES(?,?,?,?,?,?)", (tokens["finance"], user_finance, biz_a, "finance", exp_future, now_ts))
-    conn.execute("INSERT INTO auth_tokens VALUES(?,?,?,?,?,?)", (tokens["staff"], user_staff, biz_a, "staff", exp_future, now_ts))
-    conn.execute("INSERT INTO auth_tokens VALUES(?,?,?,?,?,?)", (tokens["viewer"], user_viewer, biz_a, "viewer", exp_future, now_ts))
-    conn.execute("INSERT INTO auth_tokens VALUES(?,?,?,?,?,?)", (tokens["other_owner"], user_other, biz_b, "owner", exp_future, now_ts))
-    conn.execute("INSERT INTO auth_tokens VALUES(?,?,?,?,?,?)", (tokens["expired"], user_owner, biz_a, "owner", exp_past, now_ts))
+    conn.execute("INSERT INTO auth_tokens VALUES(?,?,?,?,?,?)", (tokens["staff"], user_staff, biz_a, "sales_rep", exp_future, now_ts))
+    conn.execute("INSERT INTO auth_tokens VALUES(?,?,?,?,?,?)", (tokens["viewer"], user_viewer, biz_a, "delivery_lead", exp_future, now_ts))
+    conn.execute("INSERT INTO auth_tokens VALUES(?,?,?,?,?,?)", (tokens["other_owner"], user_other, biz_b, "client", exp_future, now_ts))
+    conn.execute("INSERT INTO auth_tokens VALUES(?,?,?,?,?,?)", (tokens["expired"], user_owner, biz_a, "client", exp_past, now_ts))
     conn.commit()
     conn.close()
 
@@ -182,10 +182,10 @@ def test_run_inventory_agent_and_audit_persistence():
 def test_run_role_denial_rejected_and_audited():
     ctx = _seed_tenant_users()
     try:
-        # Viewer is denied by default
+        # delivery_lead is denied on credit_recovery
         res_viewer = client.post(
             "/v1/agents/run",
-            json={"agent": "inventory", "question": "Show slow moving stock"},
+            json={"agent": "credit_recovery", "question": "Summarize overdue reminders"},
             headers=_auth_header(ctx["tokens"]["viewer"]),
         )
         assert res_viewer.status_code == 200

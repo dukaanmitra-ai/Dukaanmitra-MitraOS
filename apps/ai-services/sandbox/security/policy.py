@@ -5,6 +5,13 @@ Enforces Deny-by-Default authorization, sensitive keyword guards, and immutable 
 
 from typing import Dict, Any, FrozenSet, List
 from ..schemas import PolicyEvaluationResult
+from rbac_contract import (
+    ALL_SANDBOX_AGENTS,
+    APPROVAL_MANDATED_AGENTS,
+    APPROVER_ROLES,
+    ROLE_AGENT_ALLOWLIST,
+    resolve_role,
+)
 
 SENSITIVE_KEYWORDS = [
     "pay", "transfer", "refund", "payout",
@@ -15,53 +22,17 @@ SENSITIVE_KEYWORDS = [
     "udhaar", "khata", "ledger", "debit", "credit",
 ]
 
-APPROVAL_MANDATED_AGENTS = [
-    "pricing",
-    "procurement",
-    "credit_recovery"
-]
 
-ALL_SANDBOX_AGENTS: FrozenSet[str] = frozenset({
-    "inventory",
-    "procurement",
-    "pricing",
-    "marketing",
-    "shopping",
-    "credit_recovery",
-})
-
-# Deny-by-default role allowlist covering 5-tier RBAC roles and legacy roles
-ROLE_AGENT_ALLOWLIST: Dict[str, FrozenSet[str]] = {
-    # 5-tier RBAC roles
-    "super_admin": ALL_SANDBOX_AGENTS,
-    "finance": ALL_SANDBOX_AGENTS,
-    "operations": frozenset({"inventory", "procurement", "pricing", "marketing", "shopping"}),
-    "support": frozenset({"inventory", "marketing", "shopping"}),
-    "developer": ALL_SANDBOX_AGENTS,
-    # Legacy roles
-    "owner": ALL_SANDBOX_AGENTS,
-    "manager": ALL_SANDBOX_AGENTS,
-    "franchise_admin": ALL_SANDBOX_AGENTS,
-    "staff": frozenset({"inventory", "marketing", "shopping"}),
-    "operator": ALL_SANDBOX_AGENTS,
-}
-
-APPROVER_ROLES: FrozenSet[str] = frozenset({
-    "super_admin",
-    "finance",
-    "owner",
-})
-
-def evaluate_request(agent: str, question: str, role: str = "operator") -> PolicyEvaluationResult:
+def evaluate_request(agent: str, question: str, role: str = "client") -> PolicyEvaluationResult:
     """
     Evaluates whether an incoming agent request is safe to execute or requires human approval.
-    Follows zero-trust & deny-by-default principles.
+    Follows zero-trust & deny-by-default principles against the canonical five-tier RBAC contract.
     """
-    normalized_role = (role or "").strip().lower()
+    canonical_role = resolve_role(role)
     normalized_agent = (agent or "").strip().lower()
 
     # 0. Deny-by-default RBAC authorization check
-    allowed_agents = ROLE_AGENT_ALLOWLIST.get(normalized_role)
+    allowed_agents = ROLE_AGENT_ALLOWLIST.get(canonical_role) if canonical_role else None
     if not allowed_agents or normalized_agent not in allowed_agents:
         return PolicyEvaluationResult(
             allowed=False,

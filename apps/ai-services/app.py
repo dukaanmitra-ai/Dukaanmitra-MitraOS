@@ -5,6 +5,13 @@ from fastapi import FastAPI, Request, HTTPException, UploadFile, File, Header
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from rbac_contract import (
+    CANONICAL_ROLES,
+    LEGACY_ROLE_ALIASES,
+    MANAGEMENT_ROLES,
+    OPERATIONAL_WRITE_ROLES,
+    resolve_role,
+)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DUKAANMITRA_DB", os.path.join(BASE_DIR, "dukaanmitra.db"))
@@ -38,6 +45,105 @@ def db():
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
+def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        (table_name,),
+    ).fetchone()
+    return row is not None
+
+
+def migrate_users_table_rbac(conn: sqlite3.Connection) -> dict:
+    """
+    Idempotently rebuilds the SQLite `users` table inside a single transaction to
+    enforce the canonical five-tier CHECK constraint while preserving PRAGMA foreign_keys=ON,
+    foreign key integrity, and all existing `audit_log` rows. Also migrates `auth_tokens`
+    and `channel_links` legacy role values in the same transaction.
+    """
+    conn.execute("PRAGMA foreign_keys=ON")
+    summary = {
+        "rebuilt_users_table": False,
+        "users_migrated": 0,
+        "auth_tokens_migrated": 0,
+        "channel_links_migrated": 0,
+    }
+
+    users_meta = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"
+    ).fetchone()
+    users_sql = (users_meta["sql"] if users_meta else "") or ""
+    needs_rebuild = bool(users_meta) and (
+        "'super_admin'" not in users_sql or "'owner'" in users_sql
+    )
+
+    in_tx = conn.in_transaction
+    if not in_tx:
+        conn.execute("BEGIN")
+    try:
+        conn.execute("PRAGMA defer_foreign_keys=ON")
+
+        if needs_rebuild:
+            conn.execute("""
+                CREATE TABLE users_rbac_new(
+                  id TEXT PRIMARY KEY,
+                  business_id TEXT NOT NULL,
+                  display_name TEXT NOT NULL,
+                  role TEXT NOT NULL CHECK(role IN ('super_admin','sales_rep','delivery_lead','finance','client')),
+                  created_at TEXT NOT NULL,
+                  FOREIGN KEY(business_id) REFERENCES businesses(id)
+                )
+            """)
+            existing_users = conn.execute(
+                "SELECT id, business_id, display_name, role, created_at FROM users"
+            ).fetchall()
+            for row in existing_users:
+                canonical = resolve_role(row["role"], allow_legacy_aliases=True)
+                if not canonical:
+                    raise ValueError(
+                        f"Cannot migrate user '{row['id']}' with unmapped role '{row['role']}'"
+                    )
+                if canonical != row["role"]:
+                    summary["users_migrated"] += 1
+                conn.execute(
+                    "INSERT INTO users_rbac_new(id, business_id, display_name, role, created_at) VALUES(?,?,?,?,?)",
+                    (row["id"], row["business_id"], row["display_name"], canonical, row["created_at"]),
+                )
+            conn.execute("DROP TABLE users")
+            conn.execute("ALTER TABLE users_rbac_new RENAME TO users")
+            summary["rebuilt_users_table"] = True
+
+        if _table_exists(conn, "auth_tokens"):
+            for legacy_role, canonical_role in LEGACY_ROLE_ALIASES.items():
+                cur = conn.execute(
+                    "UPDATE auth_tokens SET role=? WHERE LOWER(role)=?",
+                    (canonical_role, legacy_role),
+                )
+                summary["auth_tokens_migrated"] += cur.rowcount
+
+        if _table_exists(conn, "channel_links"):
+            for legacy_role, canonical_role in LEGACY_ROLE_ALIASES.items():
+                cur = conn.execute(
+                    "UPDATE channel_links SET role=? WHERE LOWER(role)=?",
+                    (canonical_role, legacy_role),
+                )
+                summary["channel_links_migrated"] += cur.rowcount
+
+        fk_violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+        if fk_violations:
+            raise RuntimeError(
+                f"Foreign key violations detected during RBAC migration: {[dict(v) for v in fk_violations]}"
+            )
+
+        if not in_tx:
+            conn.commit()
+    except Exception:
+        if not in_tx and conn.in_transaction:
+            conn.rollback()
+        raise
+
+    return summary
+
+
 def init_db():
     with db() as c:
         c.executescript("""
@@ -47,7 +153,7 @@ def init_db():
         );
         CREATE TABLE IF NOT EXISTS users(
           id TEXT PRIMARY KEY, business_id TEXT NOT NULL, display_name TEXT NOT NULL,
-          role TEXT NOT NULL CHECK(role IN ('owner','manager','staff','viewer')),
+          role TEXT NOT NULL CHECK(role IN ('super_admin','sales_rep','delivery_lead','finance','client')),
           created_at TEXT NOT NULL, FOREIGN KEY(business_id) REFERENCES businesses(id)
         );
         CREATE TABLE IF NOT EXISTS products(
@@ -81,10 +187,11 @@ def init_db():
         );
         CREATE TABLE IF NOT EXISTS channel_links(
           id TEXT PRIMARY KEY, business_id TEXT NOT NULL, channel TEXT NOT NULL,
-          external_user_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'staff',
+          external_user_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'sales_rep',
           created_at TEXT NOT NULL, UNIQUE(channel, external_user_id)
         );
         """)
+        migrate_users_table_rbac(c)
 
 init_db()
 
@@ -154,18 +261,31 @@ def require_service_auth(request: Request) -> None:
     if not provided or not hmac.compare_digest(provided, configured):
         raise HTTPException(401, "Authentication required")
 
+def _is_production_env() -> bool:
+    return any(
+        os.getenv(key, "").strip().lower() == "production"
+        for key in ("NODE_ENV", "ENV", "ENVIRONMENT", "APP_ENV")
+    )
+
+
 def role_for(c, business_id, actor_id):
     if not actor_id:
-        if os.getenv("ALLOW_DEMO_OWNER", "false").lower() == "true" and os.getenv("NODE_ENV", "") != "production":
-            return "owner"
+        if os.getenv("ALLOW_DEMO_OWNER", "false").lower() == "true" and not _is_production_env():
+            return "client"
         raise HTTPException(401, "Verified actor identity is required")
     r = c.execute("SELECT role FROM users WHERE id=? AND business_id=?", (actor_id, business_id)).fetchone()
     if not r:
         raise HTTPException(403, "User is not a member of this business")
-    return r["role"]
+    resolved = resolve_role(r["role"])
+    if not resolved:
+        raise HTTPException(403, f"Role '{r['role']}' is not authorized")
+    return resolved
 
 def require_role(role, allowed):
-    if role not in allowed: raise HTTPException(403, f"Role '{role}' cannot perform this action")
+    resolved = resolve_role(role)
+    if not resolved or resolved not in allowed:
+        raise HTTPException(403, f"Role '{role}' cannot perform this action")
+    return resolved
 
 def product_dict(r):
     d = dict(r); d["attributes"] = json.loads(d.pop("attributes_json") or "{}"); return d
@@ -197,7 +317,7 @@ def create_business(body: BusinessIn):
     bid, uid = str(uuid.uuid4()), str(uuid.uuid4())
     with db() as c:
         c.execute("INSERT INTO businesses VALUES(?,?,?,?,?)",(bid,body.name,body.kind,"INR",now()))
-        c.execute("INSERT INTO users VALUES(?,?,?,?,?)",(uid,bid,body.owner_name,"owner",now()))
+        c.execute("INSERT INTO users VALUES(?,?,?,?,?)",(uid,bid,body.owner_name,"client",now()))
         audit(c,bid,"business.created","business",bid,uid,{"kind":body.kind})
     return {"business_id":bid,"owner_id":uid,"name":body.name,"kind":body.kind,"template":TEMPLATES[body.kind]}
 
@@ -217,7 +337,7 @@ def list_products(business_id: str, q: str = ""):
 def create_product(business_id: str, body: ProductIn, actor_id: Optional[str] = None):
     with db() as c:
         get_business(c,business_id)
-        role=require_role(role_for(c,business_id,actor_id),{"owner","manager","staff"})
+        role=require_role(role_for(c,business_id,actor_id),OPERATIONAL_WRITE_ROLES)
         pid=str(uuid.uuid4()); ts=now()
         c.execute("""INSERT INTO products(id,business_id,name,sku,category,unit,quantity,reorder_level,cost_price,selling_price,batch,expiry_date,attributes_json,created_at,updated_at)
                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
@@ -230,7 +350,7 @@ def create_product(business_id: str, body: ProductIn, actor_id: Optional[str] = 
 @app.patch("/api/businesses/{business_id}/products/{product_id}")
 def edit_product(business_id: str, product_id: str, body: ProductIn, actor_id: Optional[str] = None):
     with db() as c:
-        require_role(role_for(c,business_id,actor_id),{"owner","manager","staff"})
+        require_role(role_for(c,business_id,actor_id),OPERATIONAL_WRITE_ROLES)
         old=c.execute("SELECT * FROM products WHERE id=? AND business_id=?",(product_id,business_id)).fetchone()
         if not old: raise HTTPException(404,"Product not found")
         if body.quantity != old["quantity"]:
@@ -243,7 +363,7 @@ def edit_product(business_id: str, product_id: str, body: ProductIn, actor_id: O
 @app.post("/api/businesses/{business_id}/stock-movements")
 def stock_change(business_id: str, body: StockChange):
     with db() as c:
-        require_role(role_for(c,business_id,body.actor_id),{"owner","manager","staff"})
+        require_role(role_for(c,business_id,body.actor_id),OPERATIONAL_WRITE_ROLES)
         p=c.execute("SELECT * FROM products WHERE id=? AND business_id=?",(body.product_id,business_id)).fetchone()
         if not p: raise HTTPException(404,"Product not found")
         newq=p["quantity"]+body.delta
@@ -266,7 +386,7 @@ def summary(business_id: str):
 @app.post("/api/businesses/{business_id}/knowledge")
 def add_knowledge(business_id: str, body: KnowledgeIn, actor_id: Optional[str] = None):
     with db() as c:
-        require_role(role_for(c,business_id,actor_id),{"owner","manager"})
+        require_role(role_for(c,business_id,actor_id),MANAGEMENT_ROLES)
         kid=str(uuid.uuid4()); ts=now()
         c.execute("INSERT INTO knowledge VALUES(?,?,?,?,?,?,?)",(kid,business_id,body.title,body.body,body.tags,ts,ts))
         audit(c,business_id,"knowledge.created","knowledge",kid,actor_id,{"title":body.title})
@@ -330,7 +450,7 @@ def confirm_action(action_id: str, body: ConfirmIn):
         a=c.execute("SELECT * FROM pending_actions WHERE id=?",(action_id,)).fetchone()
         if not a: raise HTTPException(404,"Pending action not found")
         if a["status"]!="pending": raise HTTPException(409,"Action is no longer pending")
-        require_role(role_for(c,a["business_id"],a["actor_id"]),{"owner","manager"})
+        require_role(role_for(c,a["business_id"],a["actor_id"]),MANAGEMENT_ROLES)
         if not body.approve:
             c.execute("UPDATE pending_actions SET status='rejected' WHERE id=?",(action_id,))
             audit(c,a["business_id"],"agent.action.rejected","pending_action",action_id,a["actor_id"])

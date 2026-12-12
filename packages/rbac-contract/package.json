@@ -1,0 +1,17 @@
+{
+  "name": "@dukaanmitra/rbac-contract",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Canonical five-tier RBAC contract and typed bindings for DukaanMitra MitraOS",
+  "main": "./index.cjs",
+  "module": "./index.ts",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.ts",
+      "require": "./index.cjs"
+    },
+    "./contract.json": "./contract.json"
+  }
+}

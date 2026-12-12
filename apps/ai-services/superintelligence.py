@@ -1,4 +1,4 @@
-﻿"""
+"""
 DukaanMitra Superintelligence � Shared AI Brain & Secure Business Backend
 Implements:
 1. Shared AI Brain: Intent Detection, Context Loading, Multilingual Parsing (Hindi, Hinglish, English), Guardrails.
@@ -12,6 +12,11 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, Request, HTTPException, Header, Depends
 from pydantic import BaseModel, Field
+from rbac_contract import (
+    APPROVER_ROLES,
+    BLOCKED_ACTOR_ROLES,
+    resolve_role,
+)
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -102,7 +107,11 @@ def verify_token(conn: sqlite3.Connection, auth_header: Optional[str]) -> AuthCo
     if datetime.now(timezone.utc) > exp:
         raise SecurityPolicyException(401, "Token has expired")
 
-    return AuthContext(user_id=row["user_id"], business_id=row["business_id"], role=row["role"])
+    resolved_role = resolve_role(row["role"])
+    if not resolved_role:
+        raise SecurityPolicyException(403, f"Role '{row['role']}' is not authorized")
+
+    return AuthContext(user_id=row["user_id"], business_id=row["business_id"], role=resolved_role)
 
 def verify_shop_membership(conn: sqlite3.Connection, auth_ctx: AuthContext, requested_shop_id: Optional[str]) -> str:
     """
@@ -119,8 +128,9 @@ def verify_shop_membership(conn: sqlite3.Connection, auth_ctx: AuthContext, requ
     return target_shop
 
 def require_role(auth_ctx: AuthContext, allowed_roles: set):
-    if auth_ctx.role not in allowed_roles:
-        raise SecurityPolicyException(403, f"Role '{auth_ctx.role}' is not authorized. Required: {allowed_roles}")
+    resolved = resolve_role(auth_ctx.role)
+    if not resolved or resolved not in allowed_roles:
+        raise SecurityPolicyException(403, f"Role '{auth_ctx.role}' is not authorized. Required: {sorted(allowed_roles)}")
 
 # ==============================================================================
 # 3. DATABASE WRITE GATEWAY & LEDGER SERVICE
@@ -363,11 +373,10 @@ class SharedAIBrain:
 class ProposalEngine:
     @staticmethod
     def approve(conn: sqlite3.Connection, proposal_id: str, approver_ctx: AuthContext) -> Dict[str, Any]:
-        require_role(approver_ctx, {"owner", "manager"})
         # AI/system cannot self-approve high-risk actions
-        if approver_ctx.role in ("bot", "ai", "system"):
+        if (approver_ctx.role or "").strip().lower() in BLOCKED_ACTOR_ROLES:
             raise SecurityPolicyException(403, "Security Policy Violation: System or AI bot role cannot approve proposals")
-
+        require_role(approver_ctx, APPROVER_ROLES)
 
         # Fetch proposal
         p = conn.execute("SELECT * FROM proposals WHERE id=?", (proposal_id,)).fetchone()
@@ -377,6 +386,10 @@ class ProposalEngine:
         # Tenant isolation
         if p["business_id"] != approver_ctx.business_id:
             raise SecurityPolicyException(403, "Access denied: Proposal belongs to another shop")
+
+        # Maker-checker: block self-approval for all roles
+        if p["actor_id"] and p["actor_id"] == approver_ctx.user_id:
+            raise SecurityPolicyException(403, "Maker-checker violation: Requester cannot self-approve their own proposal")
 
         # Expiry check
         if datetime.now(timezone.utc) > parse_iso(p["expires_at"]):
@@ -416,7 +429,9 @@ class ProposalEngine:
 
     @staticmethod
     def reject(conn: sqlite3.Connection, proposal_id: str, actor_ctx: AuthContext, reason: str = "User rejected") -> Dict[str, Any]:
-        require_role(actor_ctx, {"owner", "manager"})
+        if (actor_ctx.role or "").strip().lower() in BLOCKED_ACTOR_ROLES:
+            raise SecurityPolicyException(403, "Security Policy Violation: System or AI bot role cannot reject proposals")
+        require_role(actor_ctx, APPROVER_ROLES)
 
         p = conn.execute("SELECT * FROM proposals WHERE id=?", (proposal_id,)).fetchone()
         if not p:

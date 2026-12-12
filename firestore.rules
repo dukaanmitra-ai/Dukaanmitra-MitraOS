@@ -42,20 +42,42 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    function isCanonicalRole(role) {
+      return role in ['super_admin', 'sales_rep', 'delivery_lead', 'finance', 'client'];
+    }
+
     function isSuperAdmin() {
       return userDocExists() &&
         isActiveUser(getUserProfile()) &&
         getUserProfile().role == 'super_admin';
     }
 
-    function isFranchiseAdmin() {
+    function isDeliveryLead() {
       return userDocExists() &&
         isActiveUser(getUserProfile()) &&
-        getUserProfile().role == 'franchise_admin';
+        getUserProfile().role == 'delivery_lead';
+    }
+
+    function isFinance() {
+      return userDocExists() &&
+        isActiveUser(getUserProfile()) &&
+        getUserProfile().role == 'finance';
+    }
+
+    function isSalesRep() {
+      return userDocExists() &&
+        isActiveUser(getUserProfile()) &&
+        getUserProfile().role == 'sales_rep';
+    }
+
+    function isClient() {
+      return userDocExists() &&
+        isActiveUser(getUserProfile()) &&
+        getUserProfile().role == 'client';
     }
 
     function isPlatformAdmin() {
-      return isSuperAdmin() || isFranchiseAdmin();
+      return isSuperAdmin() || isDeliveryLead();
     }
 
     function isShopMember(shopId) {
@@ -63,7 +85,7 @@ service cloud.firestore {
         isActiveUser(getUserProfile()) &&
         getUserProfile().shopId is string &&
         getUserProfile().shopId == shopId &&
-        (getUserProfile().role == 'owner' || getUserProfile().role == 'staff');
+        getUserProfile().role in ['client', 'finance', 'delivery_lead', 'sales_rep'];
     }
 
     function isShopOwner(shopId) {
@@ -71,7 +93,7 @@ service cloud.firestore {
         isActiveUser(getUserProfile()) &&
         getUserProfile().shopId is string &&
         getUserProfile().shopId == shopId &&
-        getUserProfile().role == 'owner' &&
+        getUserProfile().role == 'client' &&
         exists(/databases/$(database)/documents/shops/$(shopId)) &&
         get(/databases/$(database)/documents/shops/$(shopId)).data.owner_id == request.auth.uid;
     }
@@ -86,7 +108,7 @@ service cloud.firestore {
       return isSelf(userId) &&
         data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'status', 'shopId', 'createdAt', 'lastLogin', 'updated_at']) &&
         data.uid == request.auth.uid &&
-        data.role == 'owner' &&
+        data.role == 'client' &&
         data.status == 'active' &&
         (!('shopId' in data) || data.shopId == null);
     }

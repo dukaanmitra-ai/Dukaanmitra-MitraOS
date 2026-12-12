@@ -1,4 +1,4 @@
-﻿"""
+"""
 DukaanMitra Superintelligence — 15 Go/No-Go Acceptance Tests Suite
 Implements and verifies all 15 criteria from the Master Acceptance Tracker:
 - Authentication (Tests 1-3)
@@ -32,6 +32,7 @@ class TestSuperintelligenceAcceptance(unittest.TestCase):
         self.biz_a = f"shop_a_{uuid.uuid4().hex[:6]}"
         self.biz_b = f"shop_b_{uuid.uuid4().hex[:6]}"
         self.user_a = f"user_a_{uuid.uuid4().hex[:6]}"
+        self.user_a_fin = f"user_fin_{uuid.uuid4().hex[:6]}"
         self.user_b = f"user_b_{uuid.uuid4().hex[:6]}"
         now_ts = utc_now()
 
@@ -39,21 +40,25 @@ class TestSuperintelligenceAcceptance(unittest.TestCase):
         self.conn.execute("INSERT INTO businesses VALUES(?,?,?,?,?)", (self.biz_a, "Sharma Kirana", "retail", "INR", now_ts))
         self.conn.execute("INSERT INTO businesses VALUES(?,?,?,?,?)", (self.biz_b, "Verma Chemist", "pharmacy", "INR", now_ts))
 
-        # Insert users
-        self.conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (self.user_a, self.biz_a, "Sharmaji", "owner", now_ts))
-        self.conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (self.user_b, self.biz_b, "Vermaji", "owner", now_ts))
+        # Insert users using canonical five-tier roles
+        self.conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (self.user_a, self.biz_a, "Sharmaji", "client", now_ts))
+        self.conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (self.user_a_fin, self.biz_a, "Sharma Finance", "finance", now_ts))
+        self.conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (self.user_b, self.biz_b, "Vermaji", "client", now_ts))
 
-        # Insert valid token for User A
+        # Insert valid tokens for User A (client) and Finance approver
         self.token_a = f"tok_valid_a_{uuid.uuid4().hex}"
+        self.token_fin = f"tok_valid_fin_{uuid.uuid4().hex}"
         exp_future = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
         self.conn.execute("INSERT INTO auth_tokens VALUES(?,?,?,?,?,?)",
-            (self.token_a, self.user_a, self.biz_a, "owner", exp_future, now_ts))
+            (self.token_a, self.user_a, self.biz_a, "client", exp_future, now_ts))
+        self.conn.execute("INSERT INTO auth_tokens VALUES(?,?,?,?,?,?)",
+            (self.token_fin, self.user_a_fin, self.biz_a, "finance", exp_future, now_ts))
 
         # Insert expired token for User A
         self.token_expired = f"tok_exp_{uuid.uuid4().hex}"
         exp_past = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
         self.conn.execute("INSERT INTO auth_tokens VALUES(?,?,?,?,?,?)",
-            (self.token_expired, self.user_a, self.biz_a, "owner", exp_past, now_ts))
+            (self.token_expired, self.user_a, self.biz_a, "client", exp_past, now_ts))
 
         # Insert test customer in Shop A
         self.cust_id = f"cust_{uuid.uuid4().hex[:6]}"
@@ -191,20 +196,20 @@ class TestSuperintelligenceAcceptance(unittest.TestCase):
         self.assertEqual(count, 1)
 
     def test_09_concurrent_approvals_execute_only_once(self):
-        """Test 9: Concurrent approvals only execute once via atomic lock."""
-        # Create a proposal
+        """Test 9: Concurrent approvals only execute once via atomic lock (distinct maker-checker approver)."""
+        # Create a proposal as client
         prop_res = SharedAIBrain.process_command(self.conn, self.biz_a, self.user_a, "Ramesh ki 400 udhaari likho")
         prop_id = prop_res["proposal_id"]
-        auth_a = verify_token(self.conn, f"Bearer {self.token_a}")
+        auth_fin = verify_token(self.conn, f"Bearer {self.token_fin}")
 
-        # First approval succeeds
-        app1 = ProposalEngine.approve(self.conn, prop_id, auth_a)
+        # First approval by finance succeeds
+        app1 = ProposalEngine.approve(self.conn, prop_id, auth_fin)
         self.assertTrue(app1["success"])
         self.assertEqual(app1["status"], "approved")
 
         # Second approval on same proposal fails with 409 Conflict
         with self.assertRaises(SecurityPolicyException) as ctx:
-            ProposalEngine.approve(self.conn, prop_id, auth_a)
+            ProposalEngine.approve(self.conn, prop_id, auth_fin)
         self.assertEqual(ctx.exception.code, 409)
 
     def test_10_ledger_and_customer_balance_atomic(self):
@@ -239,9 +244,9 @@ class TestSuperintelligenceAcceptance(unittest.TestCase):
         )
         self.conn.commit()
 
-        auth_a = verify_token(self.conn, f"Bearer {self.token_a}")
+        auth_fin = verify_token(self.conn, f"Bearer {self.token_fin}")
         with self.assertRaises(SecurityPolicyException) as ctx:
-            ProposalEngine.approve(self.conn, prop_id, auth_a)
+            ProposalEngine.approve(self.conn, prop_id, auth_fin)
         self.assertEqual(ctx.exception.code, 400)
         self.assertIn("expired", ctx.exception.message.lower())
 

@@ -3,7 +3,8 @@ import React, { useState, useEffect } from 'react';
 import { Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom';
 import { auth, db } from './firebase';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { doc, getDoc, setDoc, collection, addDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
+import { resolveRole, isAdminOnlyRole } from '../../packages/rbac-contract';
 import { Card } from './components/ui/Card';
 import LandingPage from './components/LandingPage';
 import Layout from './components/Layout';
@@ -120,53 +121,29 @@ export default function App() {
       setUser(u);
       if (u) {
         try {
-          // Check role
-          const adminDoc = await getDoc(doc(db, 'admins', u.uid));
-          if (adminDoc.exists()) {
-            setRole({ uid: u.uid, role: 'superadmin' });
-          } else {
-            // Check if merchant has a store
-            const merchantDoc = await getDoc(doc(db, 'merchants', u.uid));
-            if (merchantDoc.exists()) {
-              const storeId = merchantDoc.data().storeId;
-              setRole({ uid: u.uid, role: 'merchant', storeId });
+          // Read role strictly from verified Firestore users/{uid} profile
+          const userDoc = await getDoc(doc(db, 'users', u.uid));
+          if (userDoc.exists()) {
+            const data = userDoc.data() ?? {};
+            const resolved = resolveRole(data.role);
+            const status = data.status;
+            if (resolved && status === 'active') {
+              const storeId =
+                typeof data.shopId === 'string' && data.shopId.trim().length > 0
+                  ? data.shopId.trim()
+                  : typeof data.storeId === 'string' && data.storeId.trim().length > 0
+                    ? data.storeId.trim()
+                    : undefined;
+              setRole({ uid: u.uid, role: resolved, storeId });
             } else {
-              // New user, create a default store for demo
-              const storeRef = await addDoc(collection(db, 'stores'), {
-                name: `${u.displayName}'s Retail Store`,
-                ownerUid: u.uid,
-                whatsappNumber: "+91 98765 43210",
-                createdAt: serverTimestamp(),
-                totalSales: 45200,
-                totalUdhaar: 12500
-              });
-              await setDoc(doc(db, 'merchants', u.uid), { storeId: storeRef.id });
-              setRole({ uid: u.uid, role: 'merchant', storeId: storeRef.id });
-              
-              // Seed transactions
-              const txs = [
-                { type: 'sale', amount: 500, items: '2kg Sugar, Milk', date: 'Just now', timestamp: Date.now() },
-                { type: 'udhaar', amount: 1500, items: 'Flour 10kg, Cooking Oil', date: '2 hours ago', timestamp: Date.now() - 7200000 },
-                { type: 'payment', amount: 800, items: 'Paid old udhaar', date: 'Yesterday', timestamp: Date.now() - 86400000 }
-              ];
-              for (const tx of txs) {
-                await addDoc(collection(db, 'stores', storeRef.id, 'transactions'), tx);
-              }
-              
-              // Seed customers
-              const custs = [
-                { phone: '9876543210', name: 'Ramesh Singh', totalLTV: 4500, balance: 2500, lastSeen: 'Today' },
-                { phone: '9876543211', name: 'Suresh Kumar', totalLTV: 1500, balance: 1500, lastSeen: 'Yesterday' },
-                { phone: '9876543212', name: 'Manoj Tiwari', totalLTV: 3200, balance: 1200, lastSeen: '2 days ago' },
-                { phone: '9876543213', name: 'Anita Devi', totalLTV: 5400, balance: 800, lastSeen: 'Today' }
-              ];
-              for (const cust of custs) {
-                await addDoc(collection(db, 'stores', storeRef.id, 'customers'), cust);
-              }
+              setRole(null);
             }
+          } else {
+            setRole(null);
           }
         } catch (error) {
           console.error("Auth init error:", error);
+          setRole(null);
         }
       } else {
         setRole(null);
@@ -195,16 +172,12 @@ export default function App() {
       </div>
     );
 
-    // Support both Firebase authenticated session and Instant Demo session
-    const demoAuthStr = typeof window !== 'undefined' ? localStorage.getItem("dm_demo_auth") : null;
-    const demoAuth = demoAuthStr ? JSON.parse(demoAuthStr) : null;
-    const isAuthed = !!user || !!(demoAuth && demoAuth.authenticated);
-    const activeRole = role?.role || demoAuth?.role;
-
-    if (!isAuthed) {
+    // Strictly rely on verified Firebase Auth session + Firestore users/{uid} role.
+    // Never trust localStorage or client-side session overrides.
+    if (!user || !role) {
       return <Navigate to="/login" replace />;
     }
-    if (adminOnly && activeRole !== 'superadmin') {
+    if (adminOnly && !isAdminOnlyRole(role.role)) {
       return <Navigate to="/dashboard" replace />;
     }
     return <>{children}</>;
@@ -218,7 +191,7 @@ export default function App() {
         <meta property="og:image" content="https://dukaanmitra.in/logo.svg" />
         <meta name="twitter:image" content="https://dukaanmitra.in/logo.svg" />
       </Helmet>
-      <Layout isAdmin={role?.role === 'superadmin'} user={user} onLogin={handleLogin}>
+      <Layout isAdmin={!!role && isAdminOnlyRole(role.role)} user={user} onLogin={handleLogin}>
       <ScrollToTop />
         <Routes>
           <Route path="/" element={<LandingPage />} />
@@ -259,8 +232,8 @@ export default function App() {
           <Route path="/official-domain" element={<OfficialDomainWarning />} />
           <Route path="/ai-ecosystem" element={<AiEngineeringEcosystem />} />
           <Route path="/ecosystem" element={<AiEngineeringEcosystem />} />
-          <Route path="/login" element={<LoginPage onLoginSuccess={(r, s) => setRole({ uid: 'usr_demo', role: r, storeId: s })} />} />
-          <Route path="/auth" element={<LoginPage onLoginSuccess={(r, s) => setRole({ uid: 'usr_demo', role: r, storeId: s })} />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/auth" element={<LoginPage />} />
           <Route path="/templates" element={<Templates />} />
           <Route path="/faq" element={<FAQ />} />
           <Route path="/blog" element={<Blog />} />

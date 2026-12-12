@@ -1,11 +1,12 @@
 import crypto from "crypto";
 import { getAuth } from "firebase-admin/auth";
 import { adminDb } from "@/lib/firebase-admin";
+import { CanonicalRole, resolveRole } from "../../../../packages/rbac-contract";
 
 export interface NextServerAuthContext {
   readonly uid: string;
   readonly email: string;
-  readonly role: "owner" | "staff" | "franchise_admin" | "super_admin";
+  readonly role: CanonicalRole;
   readonly status: "active" | "pending" | "suspended";
   readonly shopId: string | null;
   readonly authTimeMs: number;
@@ -83,15 +84,10 @@ export async function verifyNextRequestAuth(
   }
 
   const data = userSnap.data() ?? {};
-  const role = data.role;
+  const role = resolveRole(data.role);
   const status = data.status;
 
-  if (
-    role !== "owner" &&
-    role !== "staff" &&
-    role !== "franchise_admin" &&
-    role !== "super_admin"
-  ) {
+  if (!role) {
     throw new NextAuthError(403, "INVALID_ROLE", "Account role is invalid.");
   }
 

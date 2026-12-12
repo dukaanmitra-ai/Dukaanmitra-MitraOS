@@ -113,14 +113,7 @@ export async function POST(request: NextRequest) {
 
     const targetShopId = validated.data.action!.payload!.shopId!;
 
-    // 2. Enforce strict tenant isolation & role check server-side
-    if (authCtx.role === 'franchise_admin') {
-      return NextResponse.json(
-        { success: false, message: 'Franchise admins cannot execute shop mutations.' },
-        { status: 403 },
-      );
-    }
-
+    // 2. Enforce strict tenant isolation & canonical five-tier role check server-side
     if (authCtx.role !== 'super_admin' && authCtx.shopId !== targetShopId) {
       return NextResponse.json(
         { success: false, message: 'Forbidden: cross-tenant action denied.' },
