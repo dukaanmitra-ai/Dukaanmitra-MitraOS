@@ -11,7 +11,6 @@ import type {
   MrrTrendsResponse,
 } from "../../shared/mrrContract";
 import {
-  assertAdminAccess,
   canAccessInvoices,
   canMutateMrr,
   canReadMrr,
@@ -51,12 +50,30 @@ function buildUrl(baseUrl: string, path: string, query?: Record<string, string |
   return `${baseUrl}${path}${qs ? `?${qs}` : ""}`;
 }
 
+function assertActiveMrrSession(
+  session: AuthSession | null | undefined,
+): AuthSession {
+  if (!session) {
+    throw new AdapterError(
+      "UNAUTHENTICATED",
+      "Authentication is required to access MRR endpoints.",
+    );
+  }
+  if (session.status !== "active") {
+    throw new AdapterError(
+      session.status === "suspended" ? "ACCOUNT_SUSPENDED" : "ACCOUNT_PENDING",
+      `Account status "${session.status}" cannot access MRR endpoints.`,
+    );
+  }
+  return session;
+}
+
 export async function fetchMrrSummary(
   session: AuthSession | null | undefined,
   options: MrrApiOptions = {},
 ): Promise<MrrSummary> {
-  assertAdminAccess(session);
-  if (!canReadMrr(session)) {
+  const active = assertActiveMrrSession(session);
+  if (!canReadMrr(active)) {
     throw new AdapterError(
       "FORBIDDEN",
       "Your role does not have permission to view MRR analytics.",
@@ -79,8 +96,8 @@ export async function fetchMrrTrends(
   } = {},
   options: MrrApiOptions = {},
 ): Promise<MrrTrendsResponse> {
-  assertAdminAccess(session);
-  if (!canReadMrr(session)) {
+  const active = assertActiveMrrSession(session);
+  if (!canReadMrr(active)) {
     throw new AdapterError(
       "FORBIDDEN",
       "Your role does not have permission to view MRR historical trends.",
@@ -111,8 +128,8 @@ export async function fetchMrrMerchants(
   } = {},
   options: MrrApiOptions = {},
 ): Promise<MrrMerchantsResponse> {
-  assertAdminAccess(session);
-  if (!canReadMrr(session)) {
+  const active = assertActiveMrrSession(session);
+  if (!canReadMrr(active)) {
     throw new AdapterError(
       "FORBIDDEN",
       "Your role does not have permission to view merchant MRR records.",
@@ -139,8 +156,8 @@ export async function updateMerchantMrr(
   payload: MerchantMrrUpdateInput,
   options: MrrApiOptions = {},
 ): Promise<MerchantMrrUpdateResponse> {
-  assertAdminAccess(session, { requireMrrWrite: true });
-  if (!canMutateMrr(session)) {
+  const active = assertActiveMrrSession(session);
+  if (!canMutateMrr(active)) {
     throw new AdapterError(
       "FORBIDDEN",
       "Only Finance or Super Admin roles can update merchant MRR state.",
@@ -162,8 +179,8 @@ export async function fetchMrrInvoices(
   params: { shopId?: string } = {},
   options: MrrApiOptions = {},
 ): Promise<MrrInvoicesResponse> {
-  assertAdminAccess(session);
-  if (!canAccessInvoices(session)) {
+  const active = assertActiveMrrSession(session);
+  if (!canAccessInvoices(active)) {
     throw new AdapterError(
       "FORBIDDEN",
       "Only Finance or Super Admin roles can view billing invoices.",
@@ -184,8 +201,8 @@ export async function createBillingInvoice(
   payload: CreateInvoiceInput,
   options: MrrApiOptions = {},
 ): Promise<CreateInvoiceResponse> {
-  assertAdminAccess(session, { requireMrrWrite: true });
-  if (!canAccessInvoices(session)) {
+  const active = assertActiveMrrSession(session);
+  if (!canAccessInvoices(active)) {
     throw new AdapterError(
       "FORBIDDEN",
       "Only Finance or Super Admin roles can issue billing invoices.",
@@ -207,7 +224,13 @@ export async function recalculateMrrSnapshot(
   period?: string,
   options: MrrApiOptions = {},
 ): Promise<MrrSummary> {
-  assertAdminAccess(session, { requireMrrWrite: true });
+  const active = assertActiveMrrSession(session);
+  if (!canMutateMrr(active)) {
+    throw new AdapterError(
+      "FORBIDDEN",
+      "Only Finance or Super Admin roles can recalculate MRR snapshots.",
+    );
+  }
   const baseUrl = resolveApiBaseUrl(options.baseUrl);
   return authenticatedApiRequest<MrrSummary>(
     buildUrl(baseUrl, "/api/mrr/snapshots/recalculate"),

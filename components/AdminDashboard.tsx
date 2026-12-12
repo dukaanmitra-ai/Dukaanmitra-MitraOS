@@ -178,7 +178,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setLoading(true);
 
     try {
-      assertAdminAccess(session);
+      if (!session) {
+        throw new AdapterError(
+          "UNAUTHENTICATED",
+          "Authentication is required to view platform MRR analytics.",
+        );
+      }
+      if (session.status !== "active") {
+        throw new AdapterError(
+          session.status === "suspended" ? "ACCOUNT_SUSPENDED" : "ACCOUNT_PENDING",
+          `Account status "${session.status}" cannot access admin controls.`,
+        );
+      }
       if (!allowMrrRead) {
         throw new AdapterError(
           "FORBIDDEN",

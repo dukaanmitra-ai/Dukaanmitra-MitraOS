@@ -11,6 +11,7 @@ import {
   type InsightType,
   type LedgerSource,
   type LegacyUiRole,
+  type MrrSnapshot,
   type MvpRole,
   type PhoneNormalizationMode,
   type ShopPlan,
@@ -21,14 +22,11 @@ import {
 } from "./types";
 
 const VALID_ROLES = new Set<MvpRole>([
-  "owner",
-  "staff",
-  "franchise_admin",
   "super_admin",
+  "sales_rep",
+  "delivery_lead",
   "finance",
-  "operations",
-  "support",
-  "developer",
+  "client",
 ]);
 
 const VALID_USER_STATUSES = new Set<UserAccountStatus>([
@@ -237,12 +235,7 @@ export function parseMvpRole(rawRole: unknown): MvpRole {
 }
 
 export function mapMvpRoleToLegacyRole(role: MvpRole): LegacyUiRole {
-  if (
-    role === "super_admin" ||
-    role === "franchise_admin" ||
-    role === "finance" ||
-    role === "operations"
-  ) {
+  if (role === "super_admin" || role === "finance") {
     return "superadmin";
   }
   return "merchant";
@@ -656,6 +649,46 @@ export function mapGlobalMetricsDoc(
     netNewMrr: safeFiniteNumber(data.netNewMrr, 0),
     period: optionalString(data, "period"),
     updatedAtMs: toMillis(data.updatedAt),
+    lastPeriodKey: optionalString(data, "lastPeriodKey"),
+    lastVarianceAmount:
+      typeof data.lastVarianceAmount === "number" && Number.isFinite(data.lastVarianceAmount)
+        ? data.lastVarianceAmount
+        : undefined,
+    lastVariancePct:
+      typeof data.lastVariancePct === "number" && Number.isFinite(data.lastVariancePct)
+        ? data.lastVariancePct
+        : undefined,
+  };
+}
+
+export function mapMrrSnapshotDoc(
+  docId: string,
+  rawData: unknown,
+): MrrSnapshot {
+  const data = asRecord(rawData, "MrrSnapshot");
+  const mrr = safeFiniteNumber(data.mrr, 0);
+  const previousMrr = safeFiniteNumber(data.previousMrr, mrr);
+  const forecastedMrr = safeFiniteNumber(data.forecastedMrr, previousMrr);
+  const varianceAmount = safeFiniteNumber(data.varianceAmount, mrr - forecastedMrr);
+  const variancePct = safeFiniteNumber(
+    data.variancePct,
+    forecastedMrr > 0 ? ((mrr - forecastedMrr) / forecastedMrr) * 100 : 0,
+  );
+  return {
+    id: optionalString(data, "id") ?? docId,
+    periodKey: optionalString(data, "periodKey") ?? docId,
+    mrr,
+    previousMrr,
+    forecastedMrr,
+    varianceAmount,
+    variancePct,
+    nextPeriodForecastMrr: safeFiniteNumber(data.nextPeriodForecastMrr, mrr),
+    activeSubscriptions: safeFiniteNumber(data.activeSubscriptions, 0),
+    activeTrials: safeFiniteNumber(data.activeTrials, 0),
+    churnedShops: safeFiniteNumber(data.churnedShops, 0),
+    totalShops: safeFiniteNumber(data.totalShops, 0),
+    trialToPaidConversionRate: safeFiniteNumber(data.trialToPaidConversionRate, 0),
+    capturedAtMs: toMillis(data.capturedAt) ?? toMillis(data.updatedAt),
   };
 }
 

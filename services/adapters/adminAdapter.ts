@@ -12,6 +12,7 @@ import { getFirebaseDb } from "../../firebase";
 import { assertAdminAccess } from "./authAdapter";
 import {
   mapGlobalMetricsDoc,
+  mapMrrSnapshotDoc,
   mapShopDoc,
   mapShopToAdminSummary,
   normalizeFirestoreError,
@@ -21,12 +22,15 @@ import {
   type AdminShopSummary,
   type AuthSession,
   type GlobalAdminMetrics,
+  type MrrSnapshot,
   type SubscriptionCallbacks,
 } from "./types";
 
+const MAX_MRR_SNAPSHOTS = 6;
+
 /**
- * Reads `metrics/global` strictly for `super_admin` or `franchise_admin`.
- * Ordinary shop owners and staff are rejected with `FORBIDDEN`.
+ * Reads `metrics/global` strictly for `super_admin`.
+ * Non-admin roles are rejected with `FORBIDDEN`.
  */
 export async function getGlobalMetrics(
   session: AuthSession | null | undefined,
@@ -47,7 +51,36 @@ export async function getGlobalMetrics(
 }
 
 /**
- * Lists all platform shops from `shops` strictly for `super_admin` or `franchise_admin`.
+ * Reads bounded historical MRR snapshots and forecast variance deltas from
+ * `metrics/global/mrr_snapshots` strictly for `super_admin` or `finance` roles.
+ */
+export async function getMrrSnapshots(
+  session: AuthSession | null | undefined,
+  options: { limit?: number } = {},
+  deps: { firestore?: Firestore } = {},
+): Promise<MrrSnapshot[]> {
+  assertAdminAccess(session, { allowFinance: true });
+  const firestore = deps.firestore ?? getFirebaseDb();
+  const maxItems = Math.min(Math.max(options.limit ?? MAX_MRR_SNAPSHOTS, 1), MAX_MRR_SNAPSHOTS);
+
+  try {
+    const snap = await getDocs(
+      query(collection(firestore, "metrics", "global", "mrr_snapshots")),
+    );
+    const snapshots = snap.docs.map((d) => mapMrrSnapshotDoc(d.id, d.data()));
+    snapshots.sort((a, b) => {
+      const timeDiff = (b.capturedAtMs ?? 0) - (a.capturedAtMs ?? 0);
+      if (timeDiff !== 0) return timeDiff;
+      return b.periodKey.localeCompare(a.periodKey);
+    });
+    return snapshots.slice(0, maxItems);
+  } catch (error) {
+    throw normalizeFirestoreError(error, "Failed to load MRR snapshot history.");
+  }
+}
+
+/**
+ * Lists all platform shops from `shops` strictly for `super_admin`.
  * Never falls back to fabricated dummy stores.
  */
 export async function getAllShops(
@@ -70,7 +103,7 @@ export async function getAllShops(
 }
 
 /**
- * Real-time platform shops subscription strictly for `super_admin` or `franchise_admin`.
+ * Real-time platform shops subscription strictly for `super_admin`.
  * Never silently returns dummy stores when collection is empty or access fails.
  */
 export function subscribePlatformShops(

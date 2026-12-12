@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { MessageSquare, X, Send, Loader2, ExternalLink, RefreshCw } from "lucide-react";
+import { LiveRegion } from "./ui/LiveRegion";
 
 interface ChatMessage {
   id: string;
@@ -144,33 +145,49 @@ export const MunimChatWidget: React.FC = () => {
             ref={scrollRef}
             className="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-slate-50/70"
           >
-            {messages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-              >
+            <LiveRegion
+              role="log"
+              politeness="polite"
+              relevant="additions text"
+              aria-label="Chat messages"
+              className="space-y-3"
+            >
+              {messages.map((msg) => (
                 <div
-                  className={`max-w-[85%] px-3.5 py-2.5 rounded-xl text-sm leading-relaxed whitespace-pre-wrap ${
-                    msg.role === "user"
-                      ? "bg-slate-900 text-white"
-                      : msg.isError
-                      ? "bg-rose-50 text-rose-900 border border-rose-200"
-                      : "bg-white text-slate-800 border border-slate-200"
-                  }`}
+                  key={msg.id}
+                  aria-live={msg.isError ? "off" : undefined}
+                  className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
                 >
-                  {msg.text}
+                  <div
+                    role={msg.isError ? "alert" : undefined}
+                    aria-atomic={msg.isError ? true : undefined}
+                    className={`max-w-[85%] px-3.5 py-2.5 rounded-xl text-sm leading-relaxed whitespace-pre-wrap ${
+                      msg.role === "user"
+                        ? "bg-slate-900 text-white"
+                        : msg.isError
+                        ? "bg-rose-50 text-rose-900 border border-rose-200"
+                        : "bg-white text-slate-800 border border-slate-200"
+                    }`}
+                  >
+                    {msg.text}
+                  </div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </LiveRegion>
 
-            {sending && (
-              <div className="flex justify-start">
+            <LiveRegion
+              role="status"
+              politeness="polite"
+              atomic
+              className={sending ? "flex justify-start" : "m-0"}
+            >
+              {sending && (
                 <div className="px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-500 inline-flex items-center gap-2">
-                  <Loader2 size={14} className="animate-spin" />
+                  <Loader2 size={14} className="animate-spin" aria-hidden="true" />
                   Munim AI likh raha hai...
                 </div>
-              </div>
-            )}
+              )}
+            </LiveRegion>
 
             {lastFailedPrompt && !sending && (
               <div className="flex flex-wrap items-center gap-2 pt-1">

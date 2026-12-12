@@ -70,12 +70,9 @@ function buildAuthDeps(): AuthVerificationDeps {
   const roles: MvpRole[] = [
     "super_admin",
     "finance",
-    "operations",
-    "support",
-    "developer",
-    "franchise_admin",
-    "owner",
-    "staff",
+    "sales_rep",
+    "delivery_lead",
+    "client",
   ];
 
   const tokens: Record<string, { uid: string; email: string; auth_time: number }> = {};
@@ -93,7 +90,7 @@ function buildAuthDeps(): AuthVerificationDeps {
       email: `${role}@dukaanmitra.in`,
       role,
       status: "active",
-      shopId: role === "owner" || role === "staff" ? "shop-alpha" : null,
+      shopId: role === "client" ? "shop-alpha" : null,
     };
   }
 
@@ -269,22 +266,13 @@ function makeSession(role: MvpRole): AuthSession {
     email: `${role}@dukaanmitra.in`,
     role,
     legacyRole:
-      role === "super_admin" ||
-      role === "finance" ||
-      role === "operations" ||
-      role === "franchise_admin"
-        ? "superadmin"
-        : "merchant",
+      role === "super_admin" || role === "finance" ? "superadmin" : "merchant",
     status: "active",
-    shopId: role === "owner" || role === "staff" ? "shop-alpha" : null,
+    shopId: role === "client" ? "shop-alpha" : null,
     authTimeMs: FIXED_NOW_MS - 60_000,
     sessionRevokedAtMs: null,
-    canManageShop: role === "owner" || role === "super_admin",
-    canAccessAdmin:
-      role === "super_admin" ||
-      role === "finance" ||
-      role === "operations" ||
-      role === "franchise_admin",
+    canManageShop: role === "client" || role === "super_admin",
+    canAccessAdmin: role === "super_admin",
   };
 }
 
@@ -422,8 +410,8 @@ describe("MRR Backend API — 5-Tier RBAC & Input Validation Boundaries", () => 
       expect((await fetch(`${srv.baseUrl}/api/mrr/invoices`, { headers })).status).toBe(200);
     }
 
-    // Tier 3 (operations) & Legacy (franchise_admin): read-only MRR, denied mutations & invoices
-    for (const role of ["operations", "franchise_admin"] as const) {
+    // Tier 3 (sales_rep): read-only MRR, denied mutations & invoices
+    for (const role of ["sales_rep"] as const) {
       const headers = {
         Authorization: `Bearer tok-${role}`,
         "Content-Type": "application/json",
@@ -463,8 +451,8 @@ describe("MRR Backend API — 5-Tier RBAC & Input Validation Boundaries", () => 
       ).toBe(403);
     }
 
-    // Tier 4 (support), Tier 5 (developer), Legacy (owner, staff): denied ALL platform MRR endpoints
-    for (const role of ["support", "developer", "owner", "staff"] as const) {
+    // Tier 4 (delivery_lead) & Tier 5 (client): denied ALL platform MRR endpoints
+    for (const role of ["delivery_lead", "client"] as const) {
       const headers = {
         Authorization: `Bearer tok-${role}`,
         "Content-Type": "application/json",
@@ -709,7 +697,7 @@ describe("AdminDashboard UI — Synchronized MRR & RBAC Controls", () => {
     });
   });
 
-  it("renders read-only mode without edit controls for operations role", async () => {
+  it("renders read-only mode without edit controls for sales_rep role", async () => {
     const srv = await startTestServer({
       authDeps: buildAuthDeps(),
       mrrPersistence: createTestMrrPersistence(),
@@ -718,10 +706,10 @@ describe("AdminDashboard UI — Synchronized MRR & RBAC Controls", () => {
 
     render(
       React.createElement(AdminDashboard, {
-        session: makeSession("operations"),
+        session: makeSession("sales_rep"),
         mrrApiOptions: {
           baseUrl: srv.baseUrl,
-          getToken: async () => "tok-operations",
+          getToken: async () => "tok-sales_rep",
         },
       }),
     );
@@ -733,9 +721,9 @@ describe("AdminDashboard UI — Synchronized MRR & RBAC Controls", () => {
     expect(screen.queryByTestId("edit-mrr-shop-gamma")).not.toBeInTheDocument();
   });
 
-  it("blocks support and developer roles from accessing the MRR dashboard", async () => {
+  it("blocks delivery_lead and client roles from accessing the MRR dashboard", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    for (const role of ["support", "developer"] as const) {
+    for (const role of ["delivery_lead", "client"] as const) {
       const { unmount } = render(
         React.createElement(AdminDashboard, {
           session: makeSession(role),

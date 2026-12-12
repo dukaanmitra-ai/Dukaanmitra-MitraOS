@@ -8,34 +8,27 @@ import { z } from "zod";
  */
 
 // ============================================================================
-// 1. 5-Tier RBAC + Legacy Role Taxonomy
+// 1. Canonical 5-Tier RBAC Taxonomy (aligned with packages/rbac-policy)
 // ============================================================================
 
 export const FIVE_TIER_ROLES = [
   "super_admin",
   "finance",
-  "operations",
-  "support",
-  "developer",
+  "sales_rep",
+  "delivery_lead",
+  "client",
 ] as const;
 
 export type FiveTierRole = (typeof FIVE_TIER_ROLES)[number];
 
-export const LEGACY_ROLES = ["owner", "staff", "franchise_admin"] as const;
-export type LegacyRole = (typeof LEGACY_ROLES)[number];
+export const ALL_PLATFORM_ROLES = FIVE_TIER_ROLES;
 
-export const ALL_PLATFORM_ROLES = [
-  ...FIVE_TIER_ROLES,
-  ...LEGACY_ROLES,
-] as const;
-
-export type UnifiedPlatformRole = (typeof ALL_PLATFORM_ROLES)[number];
+export type UnifiedPlatformRole = FiveTierRole;
 
 export const MRR_READ_ROLES: ReadonlySet<UnifiedPlatformRole> = new Set([
   "super_admin",
   "finance",
-  "operations",
-  "franchise_admin",
+  "sales_rep",
 ]);
 
 export const MRR_WRITE_ROLES: ReadonlySet<UnifiedPlatformRole> = new Set([
