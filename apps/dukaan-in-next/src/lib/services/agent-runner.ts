@@ -86,19 +86,18 @@ export async function processMessage(message: NormalizedMessage) {
             console.log(`[Processor] Using deterministic path for ${message.messageId}`);
             
             if (deterministicResult.action && deterministicResult.action.type === 'ADD_LEDGER_ENTRY') {
-                const tx = deterministicResult.action.payload.transaction;
-                await LedgerService.addEntry({ 
-                    id: 'system', 
-                    role: 'system', 
-                    shopId: shopCode 
-                }, shopCode, {
-                    customerPhone: message.from,
-                    customerName: tx.customer_name || `Customer ${message.from.slice(-4)}`,
-                    amount: tx.amount,
-                    item: tx.items,
-                    type: tx.type,
-                    source: 'whatsapp'
-                }, correlationId);
+                await executeAction(
+                    {
+                        type: 'ADD_LEDGER_ENTRY',
+                        payload: {
+                            shopId: shopCode,
+                            customerPhone: message.from,
+                            transaction: deterministicResult.action.payload.transaction,
+                        },
+                    },
+                    { id: 'system', role: 'client', shopId: shopCode, tenantId: shopCode },
+                    correlationId
+                );
             }
 
             const reply = deterministicResult.response || "Ji Namaste 🙏 Kaam ho gaya hai. ✅";
@@ -118,7 +117,7 @@ export async function processMessage(message: NormalizedMessage) {
             const agentOutput = await anigravityAgent(agentInput);
 
             if (agentOutput.action) {
-                await executeAction(agentOutput.action, { id: 'system', role: 'system', shopId: shopCode }, correlationId);
+                await executeAction(agentOutput.action, { id: 'system', role: 'client', shopId: shopCode, tenantId: shopCode }, correlationId);
             }
 
             const finalReply = agentOutput.response || "Bhaiya, yeh entry samajh nahi aayi. ❌ Kripya dobara likhein.";

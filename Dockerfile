@@ -11,7 +11,7 @@
 # Target 1: ai-services (FastAPI + Cloud SQL PostgreSQL + GCS + Redis)
 # ------------------------------------------------------------------------------
 FROM python:3.12-slim AS ai-services
-WORKDIR /app
+WORKDIR /app/apps/ai-services
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -28,6 +28,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY apps/ai-services/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r ./requirements.txt
 
+COPY packages/rbac-policy /app/packages/rbac-policy
 COPY apps/ai-services ./
 USER appuser
 
@@ -40,7 +41,7 @@ CMD ["sh", "-c", "uvicorn app:app --host 0.0.0.0 --port ${PORT}"]
 # ------------------------------------------------------------------------------
 # Target 2: whatsapp-gateway (Express + Redis Session Store)
 # ------------------------------------------------------------------------------
-FROM node:20-slim AS whatsapp-gateway-builder
+FROM node:22-bookworm-slim AS whatsapp-gateway-builder
 WORKDIR /app
 COPY apps/whatsapp-gateway/package*.json ./
 RUN npm install
@@ -48,7 +49,7 @@ COPY apps/whatsapp-gateway/tsconfig.json ./
 COPY apps/whatsapp-gateway/src ./src
 RUN npm run build
 
-FROM node:20-slim AS whatsapp-gateway
+FROM node:22-bookworm-slim AS whatsapp-gateway
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=2785
@@ -70,7 +71,7 @@ CMD ["node", "dist/gateway.js"]
 # ------------------------------------------------------------------------------
 # Target 3 (default): core-engine (Node.js + Prisma PostgreSQL + Bull Redis)
 # ------------------------------------------------------------------------------
-FROM node:20-slim AS core-engine-builder
+FROM node:22-bookworm-slim AS core-engine-builder
 WORKDIR /app
 COPY apps/core-engine/package*.json ./
 RUN npm ci
@@ -80,7 +81,7 @@ COPY apps/core-engine/tsconfig.json ./
 COPY apps/core-engine/src ./src
 RUN npm run build
 
-FROM node:20-slim AS core-engine
+FROM node:22-bookworm-slim AS core-engine
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=8080

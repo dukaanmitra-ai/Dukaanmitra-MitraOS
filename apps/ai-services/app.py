@@ -1,7 +1,9 @@
-import os, io, json, re, uuid, hmac, hashlib
+import os, sys, io, json, re, uuid, hmac, hashlib
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Optional
-from fastapi import FastAPI, Request, HTTPException, UploadFile, File, Header
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional
+from fastapi import Depends, FastAPI, Request, HTTPException, UploadFile, File, Header
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -9,14 +11,28 @@ import db_adapter
 import storage_adapter
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+_REPO_ROOT = Path(BASE_DIR).resolve().parents[1]
+_RBAC_DIR = _REPO_ROOT / "packages" / "rbac-policy"
+if _RBAC_DIR.is_dir() and str(_RBAC_DIR) not in sys.path:
+    sys.path.insert(0, str(_RBAC_DIR))
+
+from rbac_policy import (  # noqa: E402
+    CANONICAL_ROLE_SET,
+    can_approve_ledger,
+    has_permission,
+    is_service_account_actor,
+    verify_claims_payload,
+    verify_ledger_approval_token,
+)
+from migrate_roles import migrate_sqlite_roles  # noqa: E402
+
 DB_PATH = os.getenv("DUKAANMITRA_DB", os.path.join(BASE_DIR, "dukaanmitra.db"))
-APP_SECRET = os.getenv("APP_SECRET", "").strip()
+APP_SECRET = os.getenv("APP_SECRET", "dev-only-change-me")
 WA_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
 WA_APP_SECRET = os.getenv("WHATSAPP_APP_SECRET", "")
 WA_ACCESS_TOKEN = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
 WA_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
-
 
 def validate_production_config() -> None:
     """Enforce fail-fast startup in production if managed state env vars are missing."""
@@ -32,7 +48,7 @@ def validate_production_config() -> None:
 
 validate_production_config()
 
-app = FastAPI(title="DukaanMitra Universal Business AI", version="0.1.0")
+app = FastAPI(title="DukaanMitra Universal Business AI", version="0.2.0")
 
 # Mount DukaanMitra AI Engineering Sandbox Router
 try:
@@ -47,11 +63,14 @@ if not db_adapter.is_production() and os.getenv("ALLOW_LOCAL_UPLOADS", "").lower
 if os.path.isdir(static_dir):
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
+
 def db():
     return db_adapter.get_db(DB_PATH)
+
 
 def init_db():
     with db() as c:
@@ -62,7 +81,7 @@ def init_db():
         );
         CREATE TABLE IF NOT EXISTS users(
           id TEXT PRIMARY KEY, business_id TEXT NOT NULL, display_name TEXT NOT NULL,
-          role TEXT NOT NULL CHECK(role IN ('owner','manager','staff','viewer')),
+          role TEXT NOT NULL CHECK(role IN ('super_admin','sales_rep','delivery_lead','finance','client')),
           created_at TEXT NOT NULL, FOREIGN KEY(business_id) REFERENCES businesses(id)
         );
         CREATE TABLE IF NOT EXISTS products(
@@ -74,6 +93,7 @@ def init_db():
           updated_at TEXT NOT NULL, FOREIGN KEY(business_id) REFERENCES businesses(id)
         );
         CREATE INDEX IF NOT EXISTS idx_products_business ON products(business_id);
+        CREATE INDEX IF NOT EXISTS idx_products_low_stock ON products(business_id) WHERE quantity <= reorder_level;
         CREATE TABLE IF NOT EXISTS stock_movements(
           id TEXT PRIMARY KEY, business_id TEXT NOT NULL, product_id TEXT NOT NULL,
           delta REAL NOT NULL, reason TEXT NOT NULL, actor_id TEXT,
@@ -94,15 +114,138 @@ def init_db():
           action_type TEXT NOT NULL, payload_json TEXT NOT NULL,
           status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS ledger_approvals(
+          id TEXT PRIMARY KEY, business_id TEXT NOT NULL, action_id TEXT NOT NULL,
+          approver_uid TEXT NOT NULL, approver_role TEXT NOT NULL CHECK(approver_role IN ('super_admin','finance')),
+          status TEXT NOT NULL CHECK(status IN ('approved','rejected')),
+          approval_token_hash TEXT, created_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS channel_links(
           id TEXT PRIMARY KEY, business_id TEXT NOT NULL, channel TEXT NOT NULL,
-          external_user_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'staff',
+          external_user_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'client',
           created_at TEXT NOT NULL, UNIQUE(channel, external_user_id)
         );
         """)
+        if getattr(c, "backend", "sqlite") == "sqlite":
+            migrate_sqlite_roles(c)
+
 
 if os.getenv("SKIP_INIT_DB", "").lower() != "true":
     init_db()
+
+# =========================================================================
+# Firebase ID Token Verification & 5-Tier RBAC Guard (Default Deny)
+# =========================================================================
+
+@dataclass(frozen=True)
+class AuthContext:
+    uid: str
+    email: str
+    role: str
+    tenant_id: Optional[str]
+    status: str
+    tier_version: int
+
+
+_CUSTOM_TOKEN_VERIFIER: Optional[Callable[[str], Dict[str, Any]]] = None
+
+
+def set_token_verifier(verifier: Optional[Callable[[str], Dict[str, Any]]]) -> None:
+    """Register a custom token verifier (used in automated tests)."""
+    global _CUSTOM_TOKEN_VERIFIER
+    _CUSTOM_TOKEN_VERIFIER = verifier
+
+
+def _verify_firebase_id_token(id_token: str) -> Dict[str, Any]:
+    if _CUSTOM_TOKEN_VERIFIER is not None:
+        return _CUSTOM_TOKEN_VERIFIER(id_token)
+    try:
+        import firebase_admin
+        from firebase_admin import auth as fb_auth
+        if not firebase_admin._apps:
+            firebase_admin.initialize_app()
+        return fb_auth.verify_id_token(id_token, check_revoked=True)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "revoked" in msg:
+            raise HTTPException(401, "Authentication token has been revoked")
+        if "expired" in msg:
+            raise HTTPException(401, "Authentication token has expired")
+        raise HTTPException(401, "Invalid or unverifiable Firebase ID token")
+
+
+def verify_request_auth(
+    authorization: Optional[str] = Header(default=None),
+) -> AuthContext:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(401, "Authentication required: missing Bearer Firebase ID token")
+    token = authorization[len("Bearer "):].strip()
+    if not token or len(token) > 8192:
+        raise HTTPException(401, "Invalid authentication token")
+
+    try:
+        decoded = _verify_firebase_id_token(token)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "revoked" in msg:
+            raise HTTPException(401, "Authentication token has been revoked")
+        if "expired" in msg:
+            raise HTTPException(401, "Authentication token has expired")
+        raise HTTPException(401, "Invalid authentication token")
+
+    uid = decoded.get("uid") or decoded.get("sub")
+    if not isinstance(uid, str) or not uid.strip():
+        raise HTTPException(401, "Token missing subject uid")
+
+    exp = decoded.get("exp")
+    if isinstance(exp, (int, float)) and exp <= datetime.now(timezone.utc).timestamp():
+        raise HTTPException(401, "Authentication token has expired")
+
+    ok, claims, reason = verify_claims_payload({
+        "role": decoded.get("role"),
+        "tenantId": decoded.get("tenantId"),
+        "status": decoded.get("status"),
+        "tierVersion": decoded.get("tierVersion"),
+    })
+    if not ok or claims is None:
+        raise HTTPException(403, f"Invalid 5-tier role claims: {reason}")
+    if claims["status"] != "active":
+        raise HTTPException(403, f"Account status '{claims['status']}' is not active")
+
+    return AuthContext(
+        uid=uid.strip(),
+        email=str(decoded.get("email") or ""),
+        role=claims["role"],
+        tenant_id=claims["tenantId"],
+        status=claims["status"],
+        tier_version=claims["tierVersion"],
+    )
+
+
+def enforce_tenant_and_permission(
+    auth: AuthContext,
+    permission: str,
+    business_id: Optional[str] = None,
+) -> AuthContext:
+    if not has_permission(auth.role, permission):
+        raise HTTPException(403, f"Role '{auth.role}' is not permitted to perform '{permission}'")
+    if business_id is not None and auth.role != "super_admin":
+        if not auth.tenant_id or auth.tenant_id != business_id:
+            raise HTTPException(403, "Cross-tenant access denied")
+    return auth
+
+
+def reject_client_supplied_role(actor_role: Optional[str]) -> None:
+    if actor_role is not None:
+        raise HTTPException(
+            400,
+            "Client-supplied actor.role is forbidden; role is derived strictly from verified Firebase ID token claims.",
+        )
+
 
 TEMPLATES = {
  "retail": {"label":"Retail / Kirana","fields":["sku","category","unit","quantity","reorder_level","cost_price","selling_price","batch","expiry_date"],"defaults":{"unit":"pcs","reorder_level":5}},
@@ -114,10 +257,12 @@ TEMPLATES = {
  "services": {"label":"Service Business","fields":["sku","category","unit","quantity","reorder_level","cost_price"],"defaults":{"unit":"pcs","reorder_level":2}},
 }
 
+
 class BusinessIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     kind: str = "retail"
-    owner_name: str = "Owner"
+    owner_name: str = "Merchant"
+
 
 class ProductIn(BaseModel):
     name: str = Field(min_length=1, max_length=160)
@@ -131,60 +276,55 @@ class ProductIn(BaseModel):
     batch: Optional[str] = None
     expiry_date: Optional[str] = None
     attributes: dict = {}
+    actor_role: Optional[str] = None
+
 
 class StockChange(BaseModel):
     product_id: str
     delta: float
     reason: str = "manual adjustment"
     actor_id: Optional[str] = None
+    actor_role: Optional[str] = None
+
 
 class KnowledgeIn(BaseModel):
     title: str = Field(min_length=1, max_length=160)
     body: str = Field(min_length=1, max_length=10000)
     tags: str = ""
+    actor_role: Optional[str] = None
+
 
 class CommandIn(BaseModel):
     business_id: str
     command: str
     actor_id: Optional[str] = None
+    actor_role: Optional[str] = None
+
 
 class ConfirmIn(BaseModel):
     approve: bool
+    approval_token: Optional[str] = None
+    actor_role: Optional[str] = None
+
 
 def audit(c, business_id, action, entity_type, entity_id=None, actor_id=None, details=None):
     c.execute("INSERT INTO audit_log VALUES(?,?,?,?,?,?,?,?)",
         (str(uuid.uuid4()), business_id, actor_id, action, entity_type, entity_id,
          json.dumps(details or {}, ensure_ascii=False), now()))
 
+
 def get_business(c, business_id):
     row = c.execute("SELECT * FROM businesses WHERE id=?", (business_id,)).fetchone()
-    if not row: raise HTTPException(404, "Business not found")
+    if not row:
+        raise HTTPException(404, "Business not found")
     return dict(row)
 
-def require_service_auth(request: Request) -> None:
-    configured = os.getenv("APP_SECRET", APP_SECRET).strip()
-    if not configured:
-        raise HTTPException(503, "Service authentication secret (APP_SECRET) is not configured")
-    auth_header = request.headers.get("authorization", "")
-    provided = auth_header[7:].strip() if auth_header.startswith("Bearer ") else request.headers.get("x-app-secret", "").strip()
-    if not provided or not hmac.compare_digest(provided, configured):
-        raise HTTPException(401, "Authentication required")
-
-def role_for(c, business_id, actor_id):
-    if not actor_id:
-        if os.getenv("ALLOW_DEMO_OWNER", "false").lower() == "true" and os.getenv("NODE_ENV", "") != "production":
-            return "owner"
-        raise HTTPException(401, "Verified actor identity is required")
-    r = c.execute("SELECT role FROM users WHERE id=? AND business_id=?", (actor_id, business_id)).fetchone()
-    if not r:
-        raise HTTPException(403, "User is not a member of this business")
-    return r["role"]
-
-def require_role(role, allowed):
-    if role not in allowed: raise HTTPException(403, f"Role '{role}' cannot perform this action")
 
 def product_dict(r):
-    d = dict(r); d["attributes"] = json.loads(d.pop("attributes_json") or "{}"); return d
+    d = dict(r)
+    d["attributes"] = json.loads(d.pop("attributes_json") or "{}")
+    return d
+
 
 @app.get("/", response_class=HTMLResponse)
 @app.get("/verify", response_class=HTMLResponse)
@@ -195,189 +335,307 @@ def product_dict(r):
 @app.get("/admin/whatsapp", response_class=HTMLResponse)
 @app.get("/dev-console", response_class=HTMLResponse)
 def home(shop_id: Optional[str] = None):
-    import pathlib
-    base = pathlib.Path(__file__).resolve().parent
-    with open(base / "static" / "index.html", encoding="utf-8") as f: return f.read()
+    base = Path(__file__).resolve().parent
+    with open(base / "static" / "index.html", encoding="utf-8") as f:
+        return f.read()
+
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "service":"dukaanmitra", "version":"0.1.0", "whatsapp_configured":bool(WA_ACCESS_TOKEN and WA_PHONE_NUMBER_ID)}
+    return {
+        "ok": True,
+        "service": "dukaanmitra",
+        "version": "0.2.0",
+        "rbac_tiers": list(CANONICAL_ROLE_SET),
+        "whatsapp_configured": bool(WA_ACCESS_TOKEN and WA_PHONE_NUMBER_ID),
+    }
+
 
 @app.get("/api/templates")
 def templates():
     return TEMPLATES
 
+
 @app.post("/api/businesses")
-def create_business(body: BusinessIn):
-    if body.kind not in TEMPLATES: raise HTTPException(400, "Unknown business template")
-    bid, uid = str(uuid.uuid4()), str(uuid.uuid4())
+def create_business(body: BusinessIn, auth: AuthContext = Depends(verify_request_auth)):
+    enforce_tenant_and_permission(auth, "admin:shops")
+    if body.kind not in TEMPLATES:
+        raise HTTPException(400, "Unknown business template")
+    bid = str(uuid.uuid4())
+    uid = auth.uid
     with db() as c:
-        c.execute("INSERT INTO businesses VALUES(?,?,?,?,?)",(bid,body.name,body.kind,"INR",now()))
-        c.execute("INSERT INTO users VALUES(?,?,?,?,?)",(uid,bid,body.owner_name,"owner",now()))
-        audit(c,bid,"business.created","business",bid,uid,{"kind":body.kind})
-    return {"business_id":bid,"owner_id":uid,"name":body.name,"kind":body.kind,"template":TEMPLATES[body.kind]}
+        c.execute("INSERT INTO businesses VALUES(?,?,?,?,?)", (bid, body.name, body.kind, "INR", now()))
+        c.execute(
+            "INSERT OR REPLACE INTO users VALUES(?,?,?,?,?)",
+            (uid, bid, body.owner_name, "client" if auth.role != "super_admin" else "super_admin", now()),
+        )
+        audit(c, bid, "business.created", "business", bid, uid, {"kind": body.kind, "role": auth.role})
+    return {"business_id": bid, "owner_id": uid, "name": body.name, "kind": body.kind, "template": TEMPLATES[body.kind]}
+
 
 @app.get("/api/businesses/{business_id}")
-def business_detail(business_id: str):
-    with db() as c: return get_business(c,business_id)
+def business_detail(business_id: str, auth: AuthContext = Depends(verify_request_auth)):
+    enforce_tenant_and_permission(auth, "shop:read", business_id)
+    with db() as c:
+        return get_business(c, business_id)
+
 
 @app.get("/api/businesses/{business_id}/products")
-def list_products(business_id: str, q: str = ""):
+def list_products(business_id: str, q: str = "", auth: AuthContext = Depends(verify_request_auth)):
+    enforce_tenant_and_permission(auth, "inventory:read", business_id)
     with db() as c:
-        get_business(c,business_id)
-        rows=c.execute("SELECT * FROM products WHERE business_id=? AND (name LIKE ? OR COALESCE(sku,'') LIKE ?) ORDER BY name",
-                       (business_id,f"%{q}%",f"%{q}%")).fetchall()
+        get_business(c, business_id)
+        rows = c.execute(
+            "SELECT * FROM products WHERE business_id=? AND (name LIKE ? OR COALESCE(sku,'') LIKE ?) ORDER BY name",
+            (business_id, f"%{q}%", f"%{q}%"),
+        ).fetchall()
         return [product_dict(r) for r in rows]
 
+
 @app.post("/api/businesses/{business_id}/products")
-def create_product(business_id: str, body: ProductIn, actor_id: Optional[str] = None):
+def create_product(business_id: str, body: ProductIn, auth: AuthContext = Depends(verify_request_auth)):
+    reject_client_supplied_role(body.actor_role)
+    enforce_tenant_and_permission(auth, "inventory:write", business_id)
     with db() as c:
-        get_business(c,business_id)
-        role=require_role(role_for(c,business_id,actor_id),{"owner","manager","staff"})
-        pid=str(uuid.uuid4()); ts=now()
-        c.execute("""INSERT INTO products(id,business_id,name,sku,category,unit,quantity,reorder_level,cost_price,selling_price,batch,expiry_date,attributes_json,created_at,updated_at)
-                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                  (pid,business_id,body.name,body.sku,body.category,body.unit,body.quantity,body.reorder_level,body.cost_price,body.selling_price,body.batch,body.expiry_date,json.dumps(body.attributes),ts,ts))
+        get_business(c, business_id)
+        pid = str(uuid.uuid4())
+        ts = now()
+        c.execute(
+            """INSERT INTO products(id,business_id,name,sku,category,unit,quantity,reorder_level,cost_price,selling_price,batch,expiry_date,attributes_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (pid, business_id, body.name, body.sku, body.category, body.unit, body.quantity, body.reorder_level, body.cost_price, body.selling_price, body.batch, body.expiry_date, json.dumps(body.attributes), ts, ts),
+        )
         if body.quantity:
-            c.execute("INSERT INTO stock_movements VALUES(?,?,?,?,?,?,?)",(str(uuid.uuid4()),business_id,pid,body.quantity,"opening stock",actor_id,ts))
-        audit(c,business_id,"product.created","product",pid,actor_id,body.model_dump())
-        return {"id":pid,"status":"created"}
+            c.execute("INSERT INTO stock_movements VALUES(?,?,?,?,?,?,?)", (str(uuid.uuid4()), business_id, pid, body.quantity, "opening stock", auth.uid, ts))
+        audit(c, business_id, "product.created", "product", pid, auth.uid, body.model_dump(exclude={"actor_role"}))
+        return {"id": pid, "status": "created"}
+
 
 @app.patch("/api/businesses/{business_id}/products/{product_id}")
-def edit_product(business_id: str, product_id: str, body: ProductIn, actor_id: Optional[str] = None):
+def edit_product(business_id: str, product_id: str, body: ProductIn, auth: AuthContext = Depends(verify_request_auth)):
+    reject_client_supplied_role(body.actor_role)
+    enforce_tenant_and_permission(auth, "inventory:write", business_id)
     with db() as c:
-        require_role(role_for(c,business_id,actor_id),{"owner","manager","staff"})
-        old=c.execute("SELECT * FROM products WHERE id=? AND business_id=?",(product_id,business_id)).fetchone()
-        if not old: raise HTTPException(404,"Product not found")
+        old = c.execute("SELECT * FROM products WHERE id=? AND business_id=?", (product_id, business_id)).fetchone()
+        if not old:
+            raise HTTPException(404, "Product not found")
         if body.quantity != old["quantity"]:
-            raise HTTPException(400,"Use the stock-movement endpoint to change quantity; this preserves the ledger.")
-        c.execute("""UPDATE products SET name=?,sku=?,category=?,unit=?,reorder_level=?,cost_price=?,selling_price=?,batch=?,expiry_date=?,attributes_json=?,updated_at=? WHERE id=? AND business_id=?""",
-            (body.name,body.sku,body.category,body.unit,body.reorder_level,body.cost_price,body.selling_price,body.batch,body.expiry_date,json.dumps(body.attributes),now(),product_id,business_id))
-        audit(c,business_id,"product.updated","product",product_id,actor_id,body.model_dump())
-        return {"status":"updated"}
+            raise HTTPException(400, "Use the stock-movement endpoint to change quantity; this preserves the ledger.")
+        c.execute(
+            """UPDATE products SET name=?,sku=?,category=?,unit=?,reorder_level=?,cost_price=?,selling_price=?,batch=?,expiry_date=?,attributes_json=?,updated_at=? WHERE id=? AND business_id=?""",
+            (body.name, body.sku, body.category, body.unit, body.reorder_level, body.cost_price, body.selling_price, body.batch, body.expiry_date, json.dumps(body.attributes), now(), product_id, business_id),
+        )
+        audit(c, business_id, "product.updated", "product", product_id, auth.uid, body.model_dump(exclude={"actor_role"}))
+        return {"status": "updated"}
+
 
 @app.post("/api/businesses/{business_id}/stock-movements")
-def stock_change(business_id: str, body: StockChange):
+def stock_change(business_id: str, body: StockChange, auth: AuthContext = Depends(verify_request_auth)):
+    reject_client_supplied_role(body.actor_role)
+    enforce_tenant_and_permission(auth, "inventory:write", business_id)
     with db() as c:
-        require_role(role_for(c,business_id,body.actor_id),{"owner","manager","staff"})
-        p=c.execute("SELECT * FROM products WHERE id=? AND business_id=?",(body.product_id,business_id)).fetchone()
-        if not p: raise HTTPException(404,"Product not found")
-        newq=p["quantity"]+body.delta
-        if newq < 0: raise HTTPException(400,"Stock cannot become negative")
-        ts=now()
-        c.execute("UPDATE products SET quantity=?,updated_at=? WHERE id=?",(newq,ts,body.product_id))
-        c.execute("INSERT INTO stock_movements VALUES(?,?,?,?,?,?,?)",(str(uuid.uuid4()),business_id,body.product_id,body.delta,body.reason,body.actor_id,ts))
-        audit(c,business_id,"stock.changed","product",body.product_id,body.actor_id,{"delta":body.delta,"reason":body.reason,"new_quantity":newq})
-        return {"product_id":body.product_id,"quantity":newq,"delta":body.delta}
+        p = c.execute("SELECT * FROM products WHERE id=? AND business_id=?", (body.product_id, business_id)).fetchone()
+        if not p:
+            raise HTTPException(404, "Product not found")
+        newq = p["quantity"] + body.delta
+        if newq < 0:
+            raise HTTPException(400, "Stock cannot become negative")
+        ts = now()
+        c.execute("UPDATE products SET quantity=?,updated_at=? WHERE id=?", (newq, ts, body.product_id))
+        c.execute("INSERT INTO stock_movements VALUES(?,?,?,?,?,?,?)", (str(uuid.uuid4()), business_id, body.product_id, body.delta, body.reason, auth.uid, ts))
+        audit(c, business_id, "stock.changed", "product", body.product_id, auth.uid, {"delta": body.delta, "reason": body.reason, "new_quantity": newq})
+        return {"product_id": body.product_id, "quantity": newq, "delta": body.delta}
+
 
 @app.get("/api/businesses/{business_id}/summary")
-def summary(business_id: str):
+def summary(business_id: str, auth: AuthContext = Depends(verify_request_auth)):
+    enforce_tenant_and_permission(auth, "shop:read", business_id)
     with db() as c:
-        get_business(c,business_id)
-        count=c.execute("SELECT COUNT(*) n FROM products WHERE business_id=?",(business_id,)).fetchone()["n"]
-        low=c.execute("SELECT * FROM products WHERE business_id=? AND quantity<=reorder_level ORDER BY quantity",(business_id,)).fetchall()
-        qty=c.execute("SELECT COALESCE(SUM(quantity),0) q FROM products WHERE business_id=?",(business_id,)).fetchone()["q"]
-        return {"product_count":count,"total_units":qty,"low_stock":[product_dict(x) for x in low]}
+        get_business(c, business_id)
+        count = c.execute("SELECT COUNT(*) n FROM products WHERE business_id=?", (business_id,)).fetchone()["n"]
+        low = c.execute("SELECT * FROM products WHERE business_id=? AND quantity<=reorder_level ORDER BY quantity", (business_id,)).fetchall()
+        qty = c.execute("SELECT COALESCE(SUM(quantity),0) q FROM products WHERE business_id=?", (business_id,)).fetchone()["q"]
+        return {"product_count": count, "total_units": qty, "low_stock": [product_dict(x) for x in low]}
+
 
 @app.post("/api/businesses/{business_id}/knowledge")
-def add_knowledge(business_id: str, body: KnowledgeIn, actor_id: Optional[str] = None):
+def add_knowledge(business_id: str, body: KnowledgeIn, auth: AuthContext = Depends(verify_request_auth)):
+    reject_client_supplied_role(body.actor_role)
+    enforce_tenant_and_permission(auth, "knowledge:write", business_id)
     with db() as c:
-        require_role(role_for(c,business_id,actor_id),{"owner","manager"})
-        kid=str(uuid.uuid4()); ts=now()
-        c.execute("INSERT INTO knowledge VALUES(?,?,?,?,?,?,?)",(kid,business_id,body.title,body.body,body.tags,ts,ts))
-        audit(c,business_id,"knowledge.created","knowledge",kid,actor_id,{"title":body.title})
-        return {"id":kid,"status":"saved"}
+        kid = str(uuid.uuid4())
+        ts = now()
+        c.execute("INSERT INTO knowledge VALUES(?,?,?,?,?,?,?)", (kid, business_id, body.title, body.body, body.tags, ts, ts))
+        audit(c, business_id, "knowledge.created", "knowledge", kid, auth.uid, {"title": body.title})
+        return {"id": kid, "status": "saved"}
+
 
 @app.get("/api/businesses/{business_id}/knowledge")
-def get_knowledge(business_id: str, q: str = ""):
+def get_knowledge(business_id: str, q: str = "", auth: AuthContext = Depends(verify_request_auth)):
+    enforce_tenant_and_permission(auth, "knowledge:read", business_id)
     with db() as c:
-        get_business(c,business_id)
-        rows=c.execute("SELECT id,title,body,tags,updated_at FROM knowledge WHERE business_id=? AND (title LIKE ? OR body LIKE ? OR tags LIKE ?) ORDER BY updated_at DESC",
-                       (business_id,f"%{q}%",f"%{q}%",f"%{q}%")).fetchall()
+        get_business(c, business_id)
+        rows = c.execute(
+            "SELECT id,title,body,tags,updated_at FROM knowledge WHERE business_id=? AND (title LIKE ? OR body LIKE ? OR tags LIKE ?) ORDER BY updated_at DESC",
+            (business_id, f"%{q}%", f"%{q}%", f"%{q}%"),
+        ).fetchall()
         return [dict(x) for x in rows]
 
-def find_product(c,bid,query):
-    rows=c.execute("SELECT * FROM products WHERE business_id=? ORDER BY name",(bid,)).fetchall()
-    q=query.lower().strip()
-    exact=[r for r in rows if r["name"].lower()==q or (r["sku"] and r["sku"].lower()==q)]
-    if exact: return exact[0]
-    matches=[r for r in rows if q in r["name"].lower() or r["name"].lower() in q]
-    return matches[0] if len(matches)==1 else None
 
-def interpret_command(c,bid,command,actor_id):
-    """Deterministic starter agent. Replace/augment with a model provider behind this interface."""
-    text=command.strip()
-    low=text.lower()
-    if any(x in low for x in ["low stock","stock low","khatam","kam stock","reorder"]):
-        rows=c.execute("SELECT name,quantity,unit,reorder_level FROM products WHERE business_id=? AND quantity<=reorder_level ORDER BY quantity",(bid,)).fetchall()
-        if not rows: return {"reply":"Abhi kisi item ka stock reorder level se neeche nahi hai.","type":"answer"}
-        items=", ".join(f'{r["name"]}: {r["quantity"]} {r["unit"]} (reorder at {r["reorder_level"]})' for r in rows)
-        return {"reply":"Low-stock items: "+items,"type":"answer"}
-    m=re.search(r"(?:add|increase|jodo|badhao|bhar do)\s+([\\w .-]+?)\s+(?:by|se|ka)\s+(-?\\d+(?:\\.\\d+)?)",low)
+def find_product(c, bid, query):
+    rows = c.execute("SELECT * FROM products WHERE business_id=? ORDER BY name", (bid,)).fetchall()
+    q = query.lower().strip()
+    exact = [r for r in rows if r["name"].lower() == q or (r["sku"] and r["sku"].lower() == q)]
+    if exact:
+        return exact[0]
+    matches = [r for r in rows if q in r["name"].lower() or r["name"].lower() in q]
+    return matches[0] if len(matches) == 1 else None
+
+
+def interpret_command(c, bid, command, actor_id):
+    """Deterministic starter agent. Always queues mutations for finance/super_admin sign-off."""
+    text = command.strip()
+    low = text.lower()
+    if any(x in low for x in ["low stock", "stock low", "khatam", "kam stock", "reorder"]):
+        rows = c.execute("SELECT name,quantity,unit,reorder_level FROM products WHERE business_id=? AND quantity<=reorder_level ORDER BY quantity", (bid,)).fetchall()
+        if not rows:
+            return {"reply": "Abhi kisi item ka stock reorder level se neeche nahi hai.", "type": "answer"}
+        items = ", ".join(f'{r["name"]}: {r["quantity"]} {r["unit"]} (reorder at {r["reorder_level"]})' for r in rows)
+        return {"reply": "Low-stock items: " + items, "type": "answer"}
+    m = re.search(r"(?:add|increase|jodo|badhao|bhar do)\s+([\w .-]+?)\s+(?:by|se|ka)\s+(-?\d+(?:\.\d+)?)", low)
     if not m:
-        # natural Hinglish variants like "Maggi stock 5 badhao"
-        m=re.search(r"([\\w .-]+?)\\s+(?:stock\\s+)?(\\d+(?:\\.\\d+)?)\\s+(?:add|badhao|jodo)",low)
+        m = re.search(r"([\w .-]+?)\s+(?:stock\s+)?(\d+(?:\.\d+)?)\s+(?:add|badhao|jodo)", low)
     if m:
-        pname=m.group(1).strip(); delta=float(m.group(2))
-        p=find_product(c,bid,pname)
+        pname = m.group(1).strip()
+        delta = float(m.group(2))
+        p = find_product(c, bid, pname)
         if not p:
-            return {"reply":f'"{pname}" ko uniquely match nahi kar paaya. Product list se select karein ya exact naam/SKU dein.',"type":"clarification"}
-        action={"product_id":p["id"],"delta":delta,"reason":"AI command: "+text,"actor_id":actor_id}
-        aid=str(uuid.uuid4())
-        c.execute("INSERT INTO pending_actions VALUES(?,?,?,?,?,?,?)",(aid,bid,actor_id,"stock_change",json.dumps(action),"pending",now()))
-        return {"reply":f'Confirm karein: {p["name"]} ka stock {p["quantity"]} se {p["quantity"]+delta} {p["unit"]} karna hai?',"type":"confirmation_required","pending_action_id":aid}
-    if any(x in low for x in ["how many","kitna stock","stock of","stock mein","stock hai"]):
-        p=find_product(c,bid,text)
-        if p: return {"reply":f'{p["name"]}: {p["quantity"]} {p["unit"]}. Reorder level: {p["reorder_level"]}.',"type":"answer"}
-    return {"reply":"Main abhi inventory aur store-knowledge commands handle karta hoon. Try: “low stock batao”, “Maggi stock 5 badhao”, ya exact product name ke saath stock poochhein. Ambiguous commands ko main execute nahi karta.","type":"help"}
+            return {"reply": f'"{pname}" ko uniquely match nahi kar paaya. Product list se select karein ya exact naam/SKU dein.', "type": "clarification"}
+        action = {"product_id": p["id"], "delta": delta, "reason": "AI command: " + text, "actor_id": actor_id}
+        aid = str(uuid.uuid4())
+        c.execute("INSERT INTO pending_actions VALUES(?,?,?,?,?,?,?)", (aid, bid, actor_id, "stock_change", json.dumps(action), "pending", now()))
+        return {
+            "reply": f'Confirm karein: {p["name"]} ka stock {p["quantity"]} se {p["quantity"]+delta} {p["unit"]} karna hai? (Finance / Super Admin sign-off required)',
+            "type": "confirmation_required",
+            "pending_action_id": aid,
+        }
+    if any(x in low for x in ["how many", "kitna stock", "stock of", "stock mein", "stock hai"]):
+        p = find_product(c, bid, text)
+        if p:
+            return {"reply": f'{p["name"]}: {p["quantity"]} {p["unit"]}. Reorder level: {p["reorder_level"]}.', "type": "answer"}
+    return {"reply": "Main abhi inventory aur store-knowledge commands handle karta hoon. Try: “low stock batao”, “Maggi stock 5 badhao”, ya exact product name ke saath stock poochhein. Ambiguous commands ko main execute nahi karta.", "type": "help"}
+
 
 @app.post("/api/agent/command")
-def agent_command(body: CommandIn):
+def agent_command(body: CommandIn, auth: AuthContext = Depends(verify_request_auth)):
+    reject_client_supplied_role(body.actor_role)
+    enforce_tenant_and_permission(auth, "ai:invoke", body.business_id)
     with db() as c:
-        get_business(c,body.business_id)
-        role_for(c,body.business_id,body.actor_id)
-        result=interpret_command(c,body.business_id,body.command,body.actor_id)
-        audit(c,body.business_id,"agent.command","agent",None,body.actor_id,{"command":body.command,"result_type":result["type"]})
+        get_business(c, body.business_id)
+        result = interpret_command(c, body.business_id, body.command, auth.uid)
+        audit(c, body.business_id, "agent.command", "agent", None, auth.uid, {"command": body.command, "result_type": result["type"], "role": auth.role})
         return result
 
+
 @app.post("/api/agent/actions/{action_id}/confirm")
-def confirm_action(action_id: str, body: ConfirmIn):
+def confirm_action(action_id: str, body: ConfirmIn, auth: AuthContext = Depends(verify_request_auth)):
+    reject_client_supplied_role(body.actor_role)
+
+    # Mandatory super_admin or finance sign-off; block AI/n8n service accounts from self-approving.
+    if is_service_account_actor(auth.uid) or not can_approve_ledger(auth.role, auth.uid):
+        raise HTTPException(
+            403,
+            "Forbidden: only a verified human super_admin or finance user can approve or reject ledger actions.",
+        )
+
     with db() as c:
-        a=c.execute("SELECT * FROM pending_actions WHERE id=?",(action_id,)).fetchone()
-        if not a: raise HTTPException(404,"Pending action not found")
-        if a["status"]!="pending": raise HTTPException(409,"Action is no longer pending")
-        require_role(role_for(c,a["business_id"],a["actor_id"]),{"owner","manager"})
+        a = c.execute("SELECT * FROM pending_actions WHERE id=?", (action_id,)).fetchone()
+        if not a:
+            raise HTTPException(404, "Pending action not found")
+        if a["status"] != "pending":
+            raise HTTPException(409, "Action is no longer pending")
+
+        # Tenant isolation for finance approvers
+        if auth.role != "super_admin" and auth.tenant_id != a["business_id"]:
+            raise HTTPException(403, "Cross-tenant approval denied")
+
+        token_hash: Optional[str] = None
+        if body.approve:
+            if not body.approval_token:
+                raise HTTPException(403, "Verified super_admin or finance approval_token is required to commit this action")
+            ok, payload, reason = verify_ledger_approval_token(
+                body.approval_token,
+                a["business_id"],
+                secret=os.getenv("LEDGER_APPROVAL_SECRET") or APP_SECRET,
+            )
+            if not ok or payload is None:
+                raise HTTPException(403, f"Invalid approval token: {reason}")
+            if payload.get("approverUid") != auth.uid or payload.get("approverRole") != auth.role:
+                raise HTTPException(403, "Approval token approver does not match authenticated user")
+            token_hash = hashlib.sha256(body.approval_token.encode("utf-8")).hexdigest()
+
+        ts = now()
         if not body.approve:
-            c.execute("UPDATE pending_actions SET status='rejected' WHERE id=?",(action_id,))
-            audit(c,a["business_id"],"agent.action.rejected","pending_action",action_id,a["actor_id"])
-            return {"status":"rejected"}
-        p=json.loads(a["payload_json"])
-        prod=c.execute("SELECT * FROM products WHERE id=? AND business_id=?",(p["product_id"],a["business_id"])).fetchone()
-        if not prod: raise HTTPException(404,"Product no longer exists")
-        newq=prod["quantity"]+p["delta"]
-        if newq<0: raise HTTPException(400,"Stock cannot become negative")
-        ts=now()
-        c.execute("UPDATE products SET quantity=?,updated_at=? WHERE id=?",(newq,ts,p["product_id"]))
-        c.execute("INSERT INTO stock_movements VALUES(?,?,?,?,?,?,?)",(str(uuid.uuid4()),a["business_id"],p["product_id"],p["delta"],p["reason"],a["actor_id"],ts))
-        c.execute("UPDATE pending_actions SET status='approved' WHERE id=?",(action_id,))
-        audit(c,a["business_id"],"agent.action.approved","product",p["product_id"],a["actor_id"],{"delta":p["delta"],"new_quantity":newq})
-        return {"status":"approved","quantity":newq}
+            c.execute("UPDATE pending_actions SET status='rejected' WHERE id=?", (action_id,))
+            c.execute(
+                "INSERT INTO ledger_approvals VALUES(?,?,?,?,?,?,?,?)",
+                (str(uuid.uuid4()), a["business_id"], action_id, auth.uid, auth.role, "rejected", None, ts),
+            )
+            audit(c, a["business_id"], "agent.action.rejected", "pending_action", action_id, auth.uid, {"approver_role": auth.role})
+            return {"status": "rejected", "approved_by": auth.uid, "approver_role": auth.role}
+
+        p = json.loads(a["payload_json"])
+        prod = c.execute("SELECT * FROM products WHERE id=? AND business_id=?", (p["product_id"], a["business_id"])).fetchone()
+        if not prod:
+            raise HTTPException(404, "Product no longer exists")
+        newq = prod["quantity"] + p["delta"]
+        if newq < 0:
+            raise HTTPException(400, "Stock cannot become negative")
+
+        approval_record_id = str(uuid.uuid4())
+        c.execute("UPDATE products SET quantity=?,updated_at=? WHERE id=?", (newq, ts, p["product_id"]))
+        c.execute("INSERT INTO stock_movements VALUES(?,?,?,?,?,?,?)", (str(uuid.uuid4()), a["business_id"], p["product_id"], p["delta"], p["reason"], auth.uid, ts))
+        c.execute("UPDATE pending_actions SET status='approved' WHERE id=?", (action_id,))
+        c.execute(
+            "INSERT INTO ledger_approvals VALUES(?,?,?,?,?,?,?,?)",
+            (approval_record_id, a["business_id"], action_id, auth.uid, auth.role, "approved", token_hash, ts),
+        )
+        audit(
+            c,
+            a["business_id"],
+            "agent.action.approved",
+            "product",
+            p["product_id"],
+            auth.uid,
+            {"delta": p["delta"], "new_quantity": newq, "approver_role": auth.role, "approval_id": approval_record_id},
+        )
+        return {
+            "status": "approved",
+            "quantity": newq,
+            "approval_id": approval_record_id,
+            "approved_by": auth.uid,
+            "approver_role": auth.role,
+        }
+
 
 @app.get("/api/businesses/{business_id}/audit")
-def audit_history(business_id: str, limit: int = 100):
+def audit_history(business_id: str, limit: int = 100, auth: AuthContext = Depends(verify_request_auth)):
+    enforce_tenant_and_permission(auth, "audit:read", business_id)
     with db() as c:
-        get_business(c,business_id)
-        rows=c.execute("SELECT * FROM audit_log WHERE business_id=? ORDER BY created_at DESC LIMIT ?",(business_id,min(max(limit,1),500))).fetchall()
-        return [{**dict(r),"details":json.loads(r["details_json"])} for r in rows]
+        get_business(c, business_id)
+        rows = c.execute("SELECT * FROM audit_log WHERE business_id=? ORDER BY created_at DESC LIMIT ?", (business_id, min(max(limit, 1), 500))).fetchall()
+        return [{**dict(r), "details": json.loads(r["details_json"])} for r in rows]
+
 
 @app.post("/api/uploads")
 async def upload(
-    request: Request,
     file: UploadFile = File(...),
     tenant_id: Optional[str] = None,
     x_tenant_id: Optional[str] = Header(default=None),
+    auth: AuthContext = Depends(verify_request_auth),
 ):
-    require_service_auth(request)
+    requested_tenant = x_tenant_id or tenant_id
+    enforce_tenant_and_permission(auth, "inventory:write", requested_tenant)
     data = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, "File exceeds 8 MB limit")
@@ -385,7 +643,7 @@ async def upload(
     if ext not in {".png", ".jpg", ".jpeg", ".webp", ".pdf", ".txt", ".csv"}:
         raise HTTPException(415, "Supported files: PNG, JPG, WEBP, PDF, TXT, CSV")
     name = f"{uuid.uuid4()}{ext}"
-    resolved_tenant = x_tenant_id or tenant_id
+    resolved_tenant = auth.tenant_id or requested_tenant
     object_key, storage_uri = storage_adapter.upload_bytes(
         tenant_id=resolved_tenant,
         stored_name=name,
@@ -418,35 +676,36 @@ async def upload(
     }
 
 def verify_whatsapp_signature(raw: bytes, signature: Optional[str]):
-    if not WA_APP_SECRET: return False
-    if not signature or not signature.startswith("sha256="): return False
-    expected=hmac.new(WA_APP_SECRET.encode(),raw,hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected,signature.split("=",1)[1])
+    if not WA_APP_SECRET:
+        return False
+    if not signature or not signature.startswith("sha256="):
+        return False
+    expected = hmac.new(WA_APP_SECRET.encode(), raw, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature.split("=", 1)[1])
+
 
 @app.get("/webhooks/whatsapp")
 def whatsapp_verify(request: Request):
-    # Meta webhook subscription verification
-    mode=request.query_params.get("hub.mode")
-    token=request.query_params.get("hub.verify_token")
-    challenge=request.query_params.get("hub.challenge")
-    if mode=="subscribe" and WA_VERIFY_TOKEN and hmac.compare_digest(token or "",WA_VERIFY_TOKEN):
+    mode = request.query_params.get("hub.mode")
+    token = request.query_params.get("hub.verify_token")
+    challenge = request.query_params.get("hub.challenge")
+    if mode == "subscribe" and WA_VERIFY_TOKEN and hmac.compare_digest(token or "", WA_VERIFY_TOKEN):
         return PlainTextResponse(challenge or "")
-    raise HTTPException(403,"Webhook verification failed")
+    raise HTTPException(403, "Webhook verification failed")
+
 
 @app.post("/webhooks/whatsapp")
 async def whatsapp_receive(request: Request, x_hub_signature_256: Optional[str] = Header(default=None)):
-    raw=await request.body()
-    if not verify_whatsapp_signature(raw,x_hub_signature_256):
-        raise HTTPException(401,"Invalid webhook signature; configure WHATSAPP_APP_SECRET")
-    payload=json.loads(raw.decode("utf-8"))
-    # Deliberately acknowledge only. Map sender to a business via channel_links,
-    # then route message through the same agent service after explicit onboarding.
-    return JSONResponse({"received":True,"entries":len(payload.get("entry",[])),"routing":"not_configured","next_step":"Create channel_links mapping and configure outbound Cloud API."})
+    raw = await request.body()
+    if not verify_whatsapp_signature(raw, x_hub_signature_256):
+        raise HTTPException(401, "Invalid webhook signature; configure WHATSAPP_APP_SECRET")
+    payload = json.loads(raw.decode("utf-8"))
+    return JSONResponse({"received": True, "entries": len(payload.get("entry", [])), "routing": "not_configured", "next_step": "Create channel_links mapping and configure outbound Cloud API."})
+
 
 @app.post("/api/whatsapp/send")
-async def whatsapp_send(request: Request):
-    require_service_auth(request)
-    # Official Cloud API sender. Kept optional and disabled until credentials exist.
+async def whatsapp_send(request: Request, auth: AuthContext = Depends(verify_request_auth)):
+    enforce_tenant_and_permission(auth, "whatsapp:send")
     if not (WA_ACCESS_TOKEN and WA_PHONE_NUMBER_ID):
         raise HTTPException(503, "WhatsApp Cloud API is not configured")
     body = await request.json()
