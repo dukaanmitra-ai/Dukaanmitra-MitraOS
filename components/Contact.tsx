@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useAnalyticsEvent } from "../hooks/useAnalyticsEvent";
+import { Input } from "./ui/Input";
+import { Textarea } from "./ui/Textarea";
 import { LiveRegion } from "./ui/LiveRegion";
 
 const Contact: React.FC = () => {
@@ -198,39 +200,39 @@ const Contact: React.FC = () => {
               )}
             </LiveRegion>
             {!submitted && (
-              <form className="space-y-4" onSubmit={handleSubmit}>
-                <div>
-                  <input
-                    type="text"
-                    required
-                    value={formData.name}
-                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                    placeholder="Your Name or Shop Name"
-                    className="w-full px-6 py-4 rounded-2xl bg-white/10 text-white font-medium border border-white/20 focus:outline-none focus:border-indigo-500 transition-all placeholder:text-slate-400"
-                  />
-                </div>
-                <div>
-                  <input
-                    type="text"
-                    required
-                    value={formData.phone}
-                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                    placeholder="WhatsApp Number"
-                    className="w-full px-6 py-4 rounded-2xl bg-white/10 text-white font-medium border border-white/20 focus:outline-none focus:border-indigo-500 transition-all placeholder:text-slate-400"
-                  />
-                </div>
-                <div>
-                  <textarea
-                    value={formData.message}
-                    onChange={(e) => setFormData({ ...formData, message: e.target.value })}
-                    placeholder="How can we help you grow?"
-                    rows={4}
-                    className="w-full px-6 py-4 rounded-2xl bg-white/10 text-white font-medium border border-white/20 focus:outline-none focus:border-indigo-500 transition-all placeholder:text-slate-400 resize-none"
-                  ></textarea>
-                </div>
-                <button 
+              <form className="space-y-5" onSubmit={handleSubmit}>
+                <Input
+                  label="Your Name or Shop Name"
+                  type="text"
+                  required
+                  value={formData.name}
+                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  placeholder="e.g. Agarwal Supermart, Jaipur"
+                  labelClassName="ml-0 text-[11px] font-semibold tracking-wider text-slate-300 group-focus-within:text-indigo-300"
+                  className="rounded-xl bg-white/10 border border-white/15 px-4 py-3 font-normal text-white placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                />
+                <Input
+                  label="WhatsApp Number"
+                  type="tel"
+                  required
+                  value={formData.phone}
+                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                  placeholder="+91 98290 12345"
+                  labelClassName="ml-0 text-[11px] font-semibold tracking-wider text-slate-300 group-focus-within:text-indigo-300"
+                  className="rounded-xl bg-white/10 border border-white/15 px-4 py-3 font-normal text-white placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
+                />
+                <Textarea
+                  label="How can we help you grow?"
+                  value={formData.message}
+                  onChange={(e) => setFormData({ ...formData, message: e.target.value })}
+                  placeholder="Tell us about your store and billing needs"
+                  rows={4}
+                  labelClassName="ml-0 text-[11px] font-semibold tracking-wider text-slate-300 group-focus-within:text-indigo-300"
+                  className="rounded-xl bg-white/10 border border-white/15 px-4 py-3 font-normal text-white placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 resize-none"
+                />
+                <button
                   type="submit"
-                  className="w-full bg-indigo-500 text-white font-black uppercase tracking-widest py-4 rounded-2xl shadow-xl shadow-indigo-500/30 hover:bg-indigo-400 transition-all active:scale-95"
+                  className="w-full bg-indigo-600 text-white font-black uppercase tracking-widest py-4 rounded-xl shadow-xl shadow-indigo-500/30 hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:ring-offset-2 focus:ring-offset-slate-900 transition-all active:scale-95"
                 >
                   Send Request
                 </button>

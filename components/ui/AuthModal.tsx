@@ -234,13 +234,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
             </DialogDescription>
           </div>
           <DialogClose asChild>
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="icon"
               aria-label="Close authentication modal"
-              className="p-3 bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 rounded-xl transition-all"
+              className="h-11 w-11 md:h-11 md:w-11 bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 rounded-xl"
             >
               <X size={18} aria-hidden="true" />
-            </button>
+            </Button>
           </DialogClose>
         </div>
 

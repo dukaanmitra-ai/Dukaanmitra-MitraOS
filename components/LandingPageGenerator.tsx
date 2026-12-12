@@ -13,6 +13,9 @@ import {
 import { generateLandingPage } from "../services/geminiService";
 import { Button } from "./ui/Button";
 import { Card } from "./ui/Card";
+import { Input } from "./ui/Input";
+import { Select } from "./ui/Select";
+import { Textarea } from "./ui/Textarea";
 
 export const LandingPageGenerator: React.FC = () => {
   const [loading, setLoading] = useState(false);
@@ -84,121 +87,97 @@ export const LandingPageGenerator: React.FC = () => {
 
           <div className="grid gap-6">
             <div className="grid sm:grid-cols-2 gap-6">
-              <div className="space-y-2">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 ml-2 italic">
-                  Product Name
-                </label>
-                <input
-                  name="product"
-                  value={formData.product}
-                  onChange={handleInputChange}
-                  placeholder="e.g. Ramesh Inventory Business"
-                  className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl p-4 font-bold text-slate-700 focus:border-indigo-600 focus:outline-none transition-all"
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 ml-2 italic">
-                  Tagline
-                </label>
-                <input
-                  name="tagline"
-                  value={formData.tagline}
-                  onChange={handleInputChange}
-                  placeholder="e.g. Freshness Delivered"
-                  className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl p-4 font-bold text-slate-700 focus:border-indigo-600 focus:outline-none transition-all"
-                />
-              </div>
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-6">
-              <div className="space-y-2">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 ml-2 italic">
-                  Target Audience
-                </label>
-                <input
-                  name="audience"
-                  value={formData.audience}
-                  onChange={handleInputChange}
-                  placeholder="e.g. Local household owners"
-                  className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl p-4 font-bold text-slate-700 focus:border-indigo-600 focus:outline-none transition-all"
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 ml-2 italic">
-                  Pricing Tiers
-                </label>
-                <input
-                  name="pricing"
-                  value={formData.pricing}
-                  onChange={handleInputChange}
-                  placeholder="e.g. Basic, Pro, Special"
-                  className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl p-4 font-bold text-slate-700 focus:border-indigo-600 focus:outline-none transition-all"
-                />
-              </div>
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-6">
-              <div className="space-y-2">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 ml-2 italic">
-                  Design Style
-                </label>
-                <select
-                  name="style"
-                  value={formData.style}
-                  onChange={handleInputChange}
-                  className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl p-4 font-bold text-slate-700 focus:border-indigo-600 focus:outline-none transition-all"
-                >
-                  <option value="dark-saas">Dark SaaS</option>
-                  <option value="clean-minimal">Clean Minimal</option>
-                  <option value="bold-startup">Bold Startup</option>
-                  <option value="enterprise">Enterprise</option>
-                </select>
-              </div>
-              <div className="space-y-2">
-                <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 ml-2 italic">
-                  Copy Framework
-                </label>
-                <select
-                  name="framework"
-                  value={formData.framework}
-                  onChange={handleInputChange}
-                  className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl p-4 font-bold text-slate-700 focus:border-indigo-600 focus:outline-none transition-all"
-                >
-                  <option value="PAS">PAS (Problem-Agitate-Solution)</option>
-                  <option value="AIDA">
-                    AIDA (Attention-Interest-Desire-Action)
-                  </option>
-                  <option value="BAB">BAB (Before-After-Bridge)</option>
-                  <option value="4PS">4PS (Promise-Picture-Proof-Push)</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 ml-2 italic">
-                Key Pain Point
-              </label>
-              <textarea
-                name="painPoint"
-                value={formData.painPoint}
+              <Input
+                label="Product Name"
+                name="product"
+                value={formData.product}
                 onChange={handleInputChange}
-                placeholder="What problem does your customer have?"
-                className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl p-4 font-bold text-slate-700 focus:border-indigo-600 focus:outline-none transition-all h-24 resize-none"
+                placeholder="e.g. Ramesh Inventory Business"
+                labelClassName="ml-2 italic tracking-widest"
+                className="border-2 border-slate-100 rounded-2xl p-4 text-slate-700 focus:border-indigo-600 focus:ring-0"
+              />
+              <Input
+                label="Tagline"
+                name="tagline"
+                value={formData.tagline}
+                onChange={handleInputChange}
+                placeholder="e.g. Freshness Delivered"
+                labelClassName="ml-2 italic tracking-widest"
+                className="border-2 border-slate-100 rounded-2xl p-4 text-slate-700 focus:border-indigo-600 focus:ring-0"
               />
             </div>
 
-            <div className="space-y-2">
-              <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 ml-2 italic">
-                Key Benefit
-              </label>
-              <textarea
-                name="benefit"
-                value={formData.benefit}
+            <div className="grid sm:grid-cols-2 gap-6">
+              <Input
+                label="Target Audience"
+                name="audience"
+                value={formData.audience}
                 onChange={handleInputChange}
-                placeholder="How do you solve it?"
-                className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl p-4 font-bold text-slate-700 focus:border-indigo-600 focus:outline-none transition-all h-24 resize-none"
+                placeholder="e.g. Local household owners"
+                labelClassName="ml-2 italic tracking-widest"
+                className="border-2 border-slate-100 rounded-2xl p-4 text-slate-700 focus:border-indigo-600 focus:ring-0"
+              />
+              <Input
+                label="Pricing Tiers"
+                name="pricing"
+                value={formData.pricing}
+                onChange={handleInputChange}
+                placeholder="e.g. Basic, Pro, Special"
+                labelClassName="ml-2 italic tracking-widest"
+                className="border-2 border-slate-100 rounded-2xl p-4 text-slate-700 focus:border-indigo-600 focus:ring-0"
               />
             </div>
+
+            <div className="grid sm:grid-cols-2 gap-6">
+              <Select
+                label="Design Style"
+                name="style"
+                value={formData.style}
+                onChange={handleInputChange}
+                labelClassName="italic tracking-widest"
+                className="focus:border-indigo-600"
+              >
+                <option value="dark-saas">Dark SaaS</option>
+                <option value="clean-minimal">Clean Minimal</option>
+                <option value="bold-startup">Bold Startup</option>
+                <option value="enterprise">Enterprise</option>
+              </Select>
+              <Select
+                label="Copy Framework"
+                name="framework"
+                value={formData.framework}
+                onChange={handleInputChange}
+                labelClassName="italic tracking-widest"
+                className="focus:border-indigo-600"
+              >
+                <option value="PAS">PAS (Problem-Agitate-Solution)</option>
+                <option value="AIDA">
+                  AIDA (Attention-Interest-Desire-Action)
+                </option>
+                <option value="BAB">BAB (Before-After-Bridge)</option>
+                <option value="4PS">4PS (Promise-Picture-Proof-Push)</option>
+              </Select>
+            </div>
+
+            <Textarea
+              label="Key Pain Point"
+              name="painPoint"
+              value={formData.painPoint}
+              onChange={handleInputChange}
+              placeholder="What problem does your customer have?"
+              labelClassName="italic tracking-widest"
+              className="rounded-2xl p-4 font-bold focus:border-indigo-600 h-24 resize-none"
+            />
+
+            <Textarea
+              label="Key Benefit"
+              name="benefit"
+              value={formData.benefit}
+              onChange={handleInputChange}
+              placeholder="How do you solve it?"
+              labelClassName="italic tracking-widest"
+              className="rounded-2xl p-4 font-bold focus:border-indigo-600 h-24 resize-none"
+            />
           </div>
 
           <Button

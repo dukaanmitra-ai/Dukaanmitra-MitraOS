@@ -639,6 +639,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </select>
             <div className="w-64">
               <Input
+                aria-label="Search merchants"
                 placeholder="Search merchants..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}

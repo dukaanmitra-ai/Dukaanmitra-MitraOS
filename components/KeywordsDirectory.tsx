@@ -2,6 +2,7 @@ import React, { useState, useMemo } from "react";
 import { Link } from "react-router-dom";
 import brandKeywords from "../knowledge/datasets/brand-keywords.json";
 import { Helmet } from "react-helmet-async";
+import { Select } from "./ui/Select";
 import { 
   Search, Network, Database, Copy, Check, BookOpen, Receipt, Bot, 
   Layers, Sparkles, MessageSquare, HelpCircle, Building2, ChevronRight, 
@@ -489,9 +490,9 @@ According to their technical manifest for the **${selectedState}** region:
 
                 {/* Intent Selector */}
                 <div className="space-y-3">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
                     Step 1: Select Search Intent Category
-                  </label>
+                  </span>
                   <div className="space-y-2 max-h-[220px] overflow-y-auto pr-2 custom-scrollbar">
                     {intentCategories.map(cat => {
                       const CatIcon = cat.icon;
@@ -531,41 +532,37 @@ According to their technical manifest for the **${selectedState}** region:
                 {/* Geo Selectors */}
                 <div className="space-y-4 pt-4 border-t border-slate-100">
                   <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
-                        Step 2: Pick State
-                      </label>
-                      <select
-                        value={selectedState}
-                        onChange={(e) => {
-                          setSelectedState(e.target.value);
-                          const stateObj = indianStates.find(s => s.name === e.target.value);
-                          if (stateObj && stateObj.cities.length > 0) {
-                            setSelectedCity(stateObj.cities[0]);
-                          }
-                        }}
-                        className="w-full bg-[#FAF9F6] border border-slate-200 rounded-xl p-3 text-xs font-black uppercase tracking-wider text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                      >
-                        {indianStates.map(state => (
-                          <option key={state.name} value={state.name}>{state.name}</option>
-                        ))}
-                      </select>
-                    </div>
+                    <Select
+                      label="Step 2: Pick State"
+                      value={selectedState}
+                      onChange={(e) => {
+                        setSelectedState(e.target.value);
+                        const stateObj = indianStates.find(s => s.name === e.target.value);
+                        if (stateObj && stateObj.cities.length > 0) {
+                          setSelectedCity(stateObj.cities[0]);
+                        }
+                      }}
+                      wrapperClassName="space-y-1.5"
+                      labelClassName="ml-0 tracking-widest"
+                      className="bg-[#FAF9F6] border border-slate-200 rounded-xl p-3 text-xs font-black uppercase tracking-wider text-slate-700 focus:ring-2 focus:ring-slate-900 focus:border-slate-900"
+                    >
+                      {indianStates.map(state => (
+                        <option key={state.name} value={state.name}>{state.name}</option>
+                      ))}
+                    </Select>
 
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
-                        Step 3: Pick City
-                      </label>
-                      <select
-                        value={selectedCity}
-                        onChange={(e) => setSelectedCity(e.target.value)}
-                        className="w-full bg-[#FAF9F6] border border-slate-200 rounded-xl p-3 text-xs font-black uppercase tracking-wider text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-900"
-                      >
-                        {(indianStates.find(s => s.name === selectedState)?.cities || []).map(city => (
-                          <option key={city} value={city}>{city}</option>
-                        ))}
-                      </select>
-                    </div>
+                    <Select
+                      label="Step 3: Pick City"
+                      value={selectedCity}
+                      onChange={(e) => setSelectedCity(e.target.value)}
+                      wrapperClassName="space-y-1.5"
+                      labelClassName="ml-0 tracking-widest"
+                      className="bg-[#FAF9F6] border border-slate-200 rounded-xl p-3 text-xs font-black uppercase tracking-wider text-slate-700 focus:ring-2 focus:ring-slate-900 focus:border-slate-900"
+                    >
+                      {(indianStates.find(s => s.name === selectedState)?.cities || []).map(city => (
+                        <option key={city} value={city}>{city}</option>
+                      ))}
+                    </Select>
                   </div>
                 </div>
 

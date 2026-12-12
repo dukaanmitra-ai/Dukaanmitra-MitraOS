@@ -687,7 +687,7 @@ const Layout: React.FC<LayoutProps> = ({
           type="button"
           variant="ghost"
           size="icon"
-          aria-label="Open menu"
+          aria-label="Open navigation menu"
           aria-expanded={mobileDrawerOpen}
           className="text-white hover:bg-white/10"
           onClick={() => setMobileDrawerOpen(!mobileDrawerOpen)}
@@ -713,13 +713,14 @@ const Layout: React.FC<LayoutProps> = ({
               Authenticated dashboard navigation menu
             </DrawerDescription>
             <DrawerClose asChild>
-              <button
-                type="button"
-                aria-label="Close menu"
-                className="text-slate-400 hover:text-white p-2"
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Close navigation menu"
+                className="h-10 w-10 md:h-10 md:w-10 text-slate-400 hover:text-white hover:bg-white/10"
               >
                 <span aria-hidden="true">✕</span>
-              </button>
+              </Button>
             </DrawerClose>
           </div>
           <nav className="flex-1 space-y-2">

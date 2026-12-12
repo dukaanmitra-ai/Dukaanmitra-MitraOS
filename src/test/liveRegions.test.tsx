@@ -269,10 +269,10 @@ describe("Contact accessibility live regions", () => {
     expect(statusRegion).toHaveAttribute("aria-atomic", "true");
     expect(statusRegion).toHaveTextContent("");
 
-    fireEvent.change(screen.getByPlaceholderText("Your Name or Shop Name"), {
+    fireEvent.change(screen.getByLabelText("Your Name or Shop Name"), {
       target: { value: "Sharma Kirana" },
     });
-    fireEvent.change(screen.getByPlaceholderText("WhatsApp Number"), {
+    fireEvent.change(screen.getByLabelText("WhatsApp Number"), {
       target: { value: "9876543210" },
     });
     fireEvent.submit(screen.getByRole("button", { name: /send request/i }).closest("form")!);
