@@ -1,0 +1,13 @@
+.git
+.github
+**/node_modules
+**/dist
+**/.next
+**/__pycache__
+**/*.pyc
+*.db
+*.db-journal
+*.log
+.env
+.env.*
+!.env.example

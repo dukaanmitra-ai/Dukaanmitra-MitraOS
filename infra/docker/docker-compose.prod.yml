@@ -6,7 +6,7 @@
 services:
   # 1. Reverse Proxy & SSL Gateway (Nginx)
   ingress:
-    image: nginx:alpine
+    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
     container_name: dukaanmitra_prod_ingress
     restart: always
     ports:
@@ -20,7 +20,25 @@ services:
       - ai-services
       - whatsapp-gateway
 
-  # 2. Node.js Core Event Engine
+  # 2. PostgreSQL Primary Database
+  postgres:
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+    container_name: dukaanmitra_prod_postgres
+    restart: always
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-dukaanmitra_admin}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-change_me_in_prod}
+      - POSTGRES_DB=${POSTGRES_DB:-dukaanmitra_prod}
+    volumes:
+      - postgres_prod_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dukaanmitra_admin} -d ${POSTGRES_DB:-dukaanmitra_prod}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # 3. Node.js Core Event Engine
   core-engine:
     build:
       context: ../../apps/core-engine
@@ -30,13 +48,16 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3000
-      - DATABASE_URL=postgresql://dukaanmitra_admin:secure_prod_pass@postgres:5432/dukaanmitra_prod?schema=public
+      - DATABASE_URL=${DATABASE_URL:-postgresql://${POSTGRES_USER:-dukaanmitra_admin}:${POSTGRES_PASSWORD:-change_me_in_prod}@postgres:5432/${POSTGRES_DB:-dukaanmitra_prod}?schema=public}
       - OPENWA_URL=http://whatsapp-gateway:2785
       - AI_SERVICES_URL=http://ai-services:8000
     ports:
       - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
 
-  # 3. Python FastAPI Superintelligence & Sandbox Engine
+  # 4. Python FastAPI Superintelligence & Sandbox Engine
   ai-services:
     build:
       context: ../../apps/ai-services
@@ -45,7 +66,7 @@ services:
     restart: always
     environment:
       - DUKAANMITRA_ENV=production
-      - APP_SECRET=prod_super_secret_key_change_in_vault
+      - APP_SECRET=${APP_SECRET:-prod_super_secret_key_change_in_vault}
       - DUKAANMITRA_DB=/data/dukaanmitra_prod.db
       - ALLOW_DEMO_OWNER=false
     volumes:
@@ -53,9 +74,9 @@ services:
     ports:
       - "8000:8000"
 
-  # 4. OpenWA WhatsApp Gateway (Self-hosted WhatsApp Web session)
+  # 5. OpenWA WhatsApp Gateway (Self-hosted WhatsApp Web session)
   whatsapp-gateway:
-    image: rmyndharis/openwa:latest
+    image: rmyndharis/openwa:0.37.0@sha256:c9a82f3ca2cdea586a077a923a111b58177fdba07406629f5bea9ffa664beb81
     container_name: dukaanmitra_prod_openwa
     restart: always
     environment:
@@ -68,5 +89,6 @@ services:
       - "2785:2785"
 
 volumes:
+  postgres_prod_data:
   ai_prod_data:
   openwa_prod_sessions:

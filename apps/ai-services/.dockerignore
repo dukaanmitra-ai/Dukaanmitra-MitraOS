@@ -1,0 +1,17 @@
+.git
+.github
+__pycache__
+*.pyc
+.pytest_cache
+.venv
+venv
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+uploads
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
