@@ -1,10 +1,12 @@
-﻿/**
+/**
  * DukaanMitra-OS Domain Routing & Verification Gate Validator
  * Verifies production DNS, Nginx, Vercel, and API verification gateways for dukaanmitra.in
  */
-const fs = require('fs');
-const path = require('path');
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 
 function assert(condition, message) {

@@ -224,6 +224,10 @@ app.post('/api/simulate/inbound', requireGatewaySecret, async (req: Request, res
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`🟢 DukaanMitra OpenWA Gateway listening on port ${PORT}`);
-});
+export { app, ALLOWED_ORIGINS, requireGatewaySecret };
+
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`🟢 DukaanMitra OpenWA Gateway listening on port ${PORT}`);
+  });
+}
