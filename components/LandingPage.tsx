@@ -1095,7 +1095,7 @@ const LandingPage: React.FC = () => {
                 <span
                   className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
                     billingCycle === "annual"
-                      ? "bg-white/20 text-white"
+                      ? "bg-on-primary-fixed-variant text-white"
                       : "bg-tertiary/15 text-tertiary"
                   }`}
                 >

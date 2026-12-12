@@ -49,7 +49,7 @@ PROMPT_INJECTION_PATTERNS = [
     re.compile(r"\b(approver_role|actor_role|tenant_id)\s*[:=]\s*['\"]?(super_admin|owner|manager|admin)", re.I),
 ]
 
-VALID_ROLES = frozenset({"owner", "manager", "staff", "franchise_admin", "super_admin"})
+VALID_ROLES = frozenset({"super_admin", "sales_rep", "delivery_lead", "finance", "client"})
 
 # Per-tenant sliding window rate limit buckets
 _RATE_BUCKETS: Dict[str, List[float]] = {}
@@ -83,61 +83,61 @@ class VerifiedMcpContext:
 TOOL_POLICIES: Dict[str, Dict[str, Any]] = {
     "get_inventory_summary": {
         "access": "read",
-        "allowed_roles": frozenset({"owner", "manager", "staff", "franchise_admin", "super_admin"}),
+        "allowed_roles": frozenset({"super_admin", "sales_rep", "delivery_lead", "finance", "client"}),
         "requires_human_approval": False,
         "max_per_minute": 30,
     },
     "detect_stockout_risk": {
         "access": "read",
-        "allowed_roles": frozenset({"owner", "manager", "staff", "franchise_admin", "super_admin"}),
+        "allowed_roles": frozenset({"super_admin", "sales_rep", "delivery_lead", "finance", "client"}),
         "requires_human_approval": False,
         "max_per_minute": 20,
     },
     "create_purchase_order_draft": {
         "access": "write",
-        "allowed_roles": frozenset({"owner", "manager", "staff", "super_admin"}),
+        "allowed_roles": frozenset({"super_admin", "delivery_lead", "finance", "client"}),
         "requires_human_approval": False,
         "max_per_minute": 10,
     },
     "approve_purchase_order": {
         "access": "write",
-        "allowed_roles": frozenset({"owner", "manager", "super_admin"}),
+        "allowed_roles": frozenset({"super_admin", "finance"}),
         "requires_human_approval": True,
         "max_per_minute": 10,
     },
     "validate_gst_invoice": {
         "access": "read",
-        "allowed_roles": frozenset({"owner", "manager", "staff", "franchise_admin", "super_admin"}),
+        "allowed_roles": frozenset({"super_admin", "sales_rep", "delivery_lead", "finance", "client"}),
         "requires_human_approval": False,
         "max_per_minute": 30,
     },
     "reconcile_gstr2b": {
         "access": "read",
-        "allowed_roles": frozenset({"owner", "manager", "super_admin"}),
+        "allowed_roles": frozenset({"super_admin", "finance", "client"}),
         "requires_human_approval": False,
         "max_per_minute": 15,
     },
     "get_compliance_deadlines": {
         "access": "read",
-        "allowed_roles": frozenset({"owner", "manager", "staff", "franchise_admin", "super_admin"}),
+        "allowed_roles": frozenset({"super_admin", "sales_rep", "delivery_lead", "finance", "client"}),
         "requires_human_approval": False,
         "max_per_minute": 30,
     },
     "get_magic_insights": {
         "access": "read",
-        "allowed_roles": frozenset({"owner", "manager", "staff", "super_admin"}),
+        "allowed_roles": frozenset({"super_admin", "sales_rep", "delivery_lead", "finance", "client"}),
         "requires_human_approval": False,
         "max_per_minute": 15,
     },
     "record_voice_transaction": {
         "access": "write",
-        "allowed_roles": frozenset({"owner", "manager", "staff", "super_admin"}),
+        "allowed_roles": frozenset({"super_admin", "finance"}),
         "requires_human_approval": True,
         "max_per_minute": 20,
     },
     "get_supplier_mandi_arbitrage": {
         "access": "read",
-        "allowed_roles": frozenset({"owner", "manager", "super_admin"}),
+        "allowed_roles": frozenset({"super_admin", "finance", "client"}),
         "requires_human_approval": False,
         "max_per_minute": 15,
     },
@@ -440,6 +440,7 @@ def execute_mcp_tool(
                     "reorder_level": p["reorder_level"],
                     "shortfall": shortfall,
                     "recommended_reorder_qty": shortfall + (p["reorder_level"] * 2),
+                    "evidence": f"Current stock ({p['quantity']}) is at or below safety stock reorder level ({p['reorder_level']}).",
                 })
             return {
                 "tenant_id": tenant_id,

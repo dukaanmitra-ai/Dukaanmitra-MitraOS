@@ -25,7 +25,7 @@ from superintelligence import init_superintelligence_db, utc_now
 TEST_MCP_SECRET = "test-unified-proposal-mcp-secret"
 
 
-def _signed_mcp_headers(tenant_id: str, uid: str, role: str = "owner", human_approved: bool = False) -> dict:
+def _signed_mcp_headers(tenant_id: str, uid: str, role: str = "finance", human_approved: bool = False) -> dict:
     payload = {
         "uid": uid,
         "role": role,
@@ -74,8 +74,8 @@ class TestUnifiedProposalStaging(unittest.TestCase):
 
         self.conn.execute("INSERT INTO businesses VALUES(?,?,?,?,?)", (self.biz_id, "Unified Kirana", "retail", "INR", ts))
         self.conn.execute("INSERT INTO businesses VALUES(?,?,?,?,?)", (self.other_biz_id, "Other Kirana", "retail", "INR", ts))
-        self.conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (self.owner_id, self.biz_id, "Owner Ji", "owner", ts))
-        self.conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (self.staff_id, self.biz_id, "Staff Ji", "staff", ts))
+        self.conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (self.owner_id, self.biz_id, "Owner Ji", "client", ts))
+        self.conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (self.staff_id, self.biz_id, "Staff Ji", "sales_rep", ts))
 
         self.owner_token = f"tok_owner_{uuid.uuid4().hex}"
         self.staff_token = f"tok_staff_{uuid.uuid4().hex}"
@@ -281,10 +281,10 @@ class TestUnifiedProposalStaging(unittest.TestCase):
         self.assertEqual(len(credit_audits), 1)
 
     def test_04_mitraos_mcp_record_voice_transaction_policy_and_staging(self):
-        # Tool must be listed for owner/staff
+        # Tool must be listed for finance/super_admin
         list_res = self.client.get(
             "/api/v1/mcp/tools/list",
-            headers=_signed_mcp_headers(self.biz_id, self.owner_id, role="owner"),
+            headers=_signed_mcp_headers(self.biz_id, self.owner_id, role="finance"),
         )
         self.assertEqual(list_res.status_code, 200)
         tool_names = [t["name"] for t in list_res.json()["tools"]]
@@ -293,7 +293,7 @@ class TestUnifiedProposalStaging(unittest.TestCase):
         # Without human_approved -> returns approval_required
         r_req = self.client.post(
             "/api/v1/mcp/tools/call",
-            headers=_signed_mcp_headers(self.biz_id, self.owner_id, role="owner", human_approved=False),
+            headers=_signed_mcp_headers(self.biz_id, self.owner_id, role="finance", human_approved=False),
             json={
                 "tool_name": "record_voice_transaction",
                 "arguments": {"voice_text": "Mishra ji ne 5kg daal udhaar li"},
@@ -306,7 +306,7 @@ class TestUnifiedProposalStaging(unittest.TestCase):
         # With human_approved -> stages pending_approval proposal (no direct ledger write!)
         r_stage = self.client.post(
             "/api/v1/mcp/tools/call",
-            headers=_signed_mcp_headers(self.biz_id, self.owner_id, role="owner", human_approved=True),
+            headers=_signed_mcp_headers(self.biz_id, self.owner_id, role="finance", human_approved=True),
             json={
                 "tool_name": "record_voice_transaction",
                 "arguments": {"voice_text": "Mishra ji ne 5kg daal udhaar li"},
@@ -326,7 +326,7 @@ class TestUnifiedProposalStaging(unittest.TestCase):
         # Forged tenant_id rejected with 403
         r_forged = self.client.post(
             "/api/v1/mcp/tools/call",
-            headers=_signed_mcp_headers(self.biz_id, self.owner_id, role="owner", human_approved=True),
+            headers=_signed_mcp_headers(self.biz_id, self.owner_id, role="finance", human_approved=True),
             json={
                 "tool_name": "record_voice_transaction",
                 "arguments": {"tenant_id": self.other_biz_id, "voice_text": "Mishra ji ne 500 rupaye udhaar li"},

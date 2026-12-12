@@ -135,15 +135,77 @@ model Store {
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
 
-  products       Product[]
-  stockMovements StockMovement[]
-  mediaAssets    MediaAsset[]
-  annotations    Annotation[]
-  knowledgeDocs  KnowledgeDoc[]
-  sales          Sale[]
+  products        Product[]
+  stockMovements  StockMovement[]
+  mediaAssets     MediaAsset[]
+  annotations     Annotation[]
+  knowledgeDocs   KnowledgeDoc[]
+  sales           Sale[]
+  userRoles       UserRole[]
+  ledgerApprovals LedgerApproval[]
 
   @@index([templateId])
   @@index([type])
+}
+
+// ─── 5-Tier RBAC & Financial Ledger Sign-Off Governance ─────────────────────
+
+enum RoleTier {
+  super_admin
+  sales_rep
+  delivery_lead
+  finance
+  client
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+model UserRole {
+  id               String    @id @default(cuid())
+  uid              String    @unique // Firebase Auth UID
+  email            String?
+  role             RoleTier  @default(client)
+  tenantId         String?
+  store            Store?    @relation(fields: [tenantId], references: [id])
+  status           String    @default("active") // active | pending | suspended
+  tierVersion      Int       @default(1)
+  isServiceAccount Boolean   @default(false)
+  claimsSyncedAt   DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([tenantId, role])
+  @@index([role])
+}
+
+model LedgerApproval {
+  id                String         @id @default(cuid())
+  tenantId          String
+  store             Store          @relation(fields: [tenantId], references: [id])
+  actionId          String?        @unique
+  ledgerEntryId     String?
+  proposedByUid     String
+  proposedByRole    RoleTier
+  approverUid       String?
+  approverRole      RoleTier?
+  status            ApprovalStatus @default(PENDING)
+  amount            Float
+  entryType         String // credit | payment
+  payload           Json
+  approvalTokenHash String?
+  reason            String?
+  approvedAt        DateTime?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  @@index([tenantId, status])
+  @@index([approverUid])
+  @@index([proposedByUid])
 }
 
 // ─── Inventory: pre-generated from template + fully editable by AI/merchant ─

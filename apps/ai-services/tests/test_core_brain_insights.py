@@ -226,7 +226,7 @@ class TestCoreBrainSystem(unittest.TestCase):
         ts = now_iso()
         self.conn.execute(
             "INSERT INTO users (id, business_id, display_name, role, created_at) VALUES(?,?,?,?,?)",
-            (owner_id, self.biz_id, "Owner Ji", "owner", ts)
+            (owner_id, self.biz_id, "Owner Ji", "client", ts)
         )
         self.conn.execute(
             "INSERT INTO customers (id, business_id, name, current_balance, created_at, updated_at) VALUES(?,?,?,?,?,?)",
@@ -290,6 +290,148 @@ class TestCoreBrainSystem(unittest.TestCase):
         self.assertEqual(aata_opp["your_cost_price"], 395.0)
         self.assertEqual(aata_opp["mandi_wholesale_rate"], 360.0)
         self.assertEqual(aata_opp["extra_cost_per_unit"], 35.0)
+
+    def test_03b_supplier_arbitrage_aho_corasick_equivalence_and_edge_cases(self):
+        """
+        Verifies the Aho-Corasick matcher produces identical results to the original
+        nested benchmark scan across compound substrings, punctuation, overlapping
+        keywords, bm_map precedence, short words, and degenerate inputs.
+        """
+        def reference_nested_scan(conn, business_id):
+            shop_prods = conn.execute(
+                "SELECT name, category, cost_price, selling_price, quantity, unit FROM products WHERE business_id=?",
+                (business_id,)
+            ).fetchall()
+            benchmarks = conn.execute("SELECT * FROM supplier_benchmarks").fetchall()
+            bm_map = {b["item_name"].lower(): dict(b) for b in benchmarks}
+            opportunities = []
+            total = 0.0
+            for p in shop_prods:
+                p_name = p["name"].lower()
+                cost = p["cost_price"] or 0.0
+                if cost <= 0:
+                    continue
+                matched_bm = None
+                for bm_name, bm in bm_map.items():
+                    if any(w in p_name for w in bm_name.split() if len(w) > 3):
+                        matched_bm = bm
+                        break
+                if matched_bm:
+                    mandi_rate = matched_bm["mandi_rate"]
+                    if cost > mandi_rate:
+                        diff_per_unit = round(cost - mandi_rate, 2)
+                        estimated_monthly_volume = max(p["quantity"] * 2.5, 30.0)
+                        monthly_saving = round(diff_per_unit * estimated_monthly_volume, 2)
+                        total += monthly_saving
+                        opportunities.append({
+                            "product_name": p["name"],
+                            "your_cost_price": cost,
+                            "mandi_wholesale_rate": mandi_rate,
+                            "extra_cost_per_unit": diff_per_unit,
+                            "unit": p["unit"] or matched_bm["unit"],
+                            "estimated_monthly_saving": monthly_saving,
+                            "recommendation": f"{p['name']} par aapka supplier ₹{diff_per_unit}/unit zyada le raha hai. Mandi rate ₹{mandi_rate} hai. Monthly bachat: ₹{monthly_saving:g}!"
+                        })
+            opportunities.sort(key=lambda x: x["estimated_monthly_saving"], reverse=True)
+            return {
+                "total_monthly_saving_potential": round(total, 2),
+                "arbitrage_count": len(opportunities),
+                "opportunities": opportunities
+            }
+
+        def make_mem_db():
+            c = sqlite3.connect(":memory:")
+            c.row_factory = sqlite3.Row
+            c.executescript("""
+                CREATE TABLE products(
+                    id TEXT PRIMARY KEY, business_id TEXT NOT NULL, name TEXT NOT NULL,
+                    category TEXT, cost_price REAL, selling_price REAL, quantity REAL, unit TEXT
+                );
+                CREATE TABLE supplier_benchmarks(
+                    id TEXT PRIMARY KEY, item_name TEXT NOT NULL UNIQUE,
+                    category TEXT NOT NULL, mandi_rate REAL NOT NULL, unit TEXT NOT NULL
+                );
+            """)
+            return c
+
+        # 1. Complex equivalence: compound substrings, punctuation, overlapping suffixes,
+        #    bm_map insertion precedence, case collisions, short words, empty name, zero cost
+        mem = make_mem_db()
+        try:
+            mem.executemany(
+                "INSERT INTO supplier_benchmarks (id, item_name, category, mandi_rate, unit) VALUES(?,?,?,?,?)",
+                [
+                    ("bm1", "Aata 10kg", "flour", 300.0, "bag"),
+                    ("bm2", "Maata Special", "flour", 200.0, "bag"),      # suffix contains 'aata' (bm1 must win)
+                    ("bm3", "Sugar 1kg", "grocery", 40.0, "kg"),
+                    ("bm4", "Fortune Oil", "oil", 120.0, "ltr"),          # appears earlier in text than 'sugar' (bm3 must win)
+                    ("bm5", "Toor Dal", "pulses", 150.0, "kg"),
+                    ("bm6", "toor dal", "pulses", 110.0, "kg"),           # case collision overwrites bm5 rate in place
+                    ("bm7", "Oil 1kg", "oil", 50.0, "ltr"),               # only len <= 3 words (must never match)
+                ]
+            )
+            mem.executemany(
+                "INSERT INTO products (id, business_id, name, category, cost_price, selling_price, quantity, unit) VALUES(?,?,?,?,?,?,?,?)",
+                [
+                    ("p1", "biz1", "Premium Maata Pack", "flour", 350.0, 400.0, 10.0, "bag"),      # matches bm1 (300) not bm2 (200)
+                    ("p2", "biz1", "Fortune Sugar-Free Mix", "grocery", 180.0, 210.0, 20.0, "kg"), # matches bm3 (40) not bm4 (120)
+                    ("p3", "biz1", "Organic toordal 1kg", "pulses", 160.0, 190.0, 15.0, "kg"),     # compound substring + case-collided bm6 (110)
+                    ("p4", "biz1", "Mustard Oil 1kg", "oil", 140.0, 160.0, 10.0, "ltr"),           # short words only -> no match
+                    ("p5", "biz1", "Sugar Zero Cost", "grocery", 0.0, 50.0, 10.0, "kg"),           # cost_price == 0 -> skipped
+                    ("p6", "biz1", "Sugar Negative Cost", "grocery", -5.0, 50.0, 10.0, "kg"),      # cost_price < 0 -> skipped
+                    ("p7", "biz1", "", "grocery", 100.0, 120.0, 10.0, "kg"),                       # empty p_name -> no match
+                    ("p8", "biz1", "Cheap Sugar", "grocery", 35.0, 45.0, 10.0, "kg"),              # cost <= mandi_rate -> no arbitrage
+                ]
+            )
+            mem.commit()
+
+            expected = reference_nested_scan(mem, "biz1")
+            actual = SupplierRateAnalyzer.analyze_margins_and_savings(mem, "biz1")
+            self.assertEqual(actual, expected)
+
+            by_name = {o["product_name"]: o for o in actual["opportunities"]}
+            self.assertEqual(by_name["Premium Maata Pack"]["mandi_wholesale_rate"], 300.0)
+            self.assertEqual(by_name["Fortune Sugar-Free Mix"]["mandi_wholesale_rate"], 40.0)
+            self.assertEqual(by_name["Organic toordal 1kg"]["mandi_wholesale_rate"], 110.0)
+            self.assertNotIn("Mustard Oil 1kg", by_name)
+            self.assertNotIn("Sugar Zero Cost", by_name)
+            self.assertNotIn("Sugar Negative Cost", by_name)
+            self.assertNotIn("", by_name)
+            self.assertNotIn("Cheap Sugar", by_name)
+        finally:
+            mem.close()
+
+        # 2. Degenerate inputs: empty benchmarks, short-only benchmarks, empty products
+        for setup_rows in [
+            ([], [("p1", "biz_empty", "Sugar 1kg", "grocery", 100.0, 120.0, 10.0, "kg")]),
+            ([("bm1", "Oil 1kg", "oil", 50.0, "ltr")], [("p1", "biz_short", "Oil 1kg", "oil", 100.0, 120.0, 10.0, "ltr")]),
+            ([("bm1", "Sugar 1kg", "grocery", 40.0, "kg")], []),
+        ]:
+            bm_rows, prod_rows = setup_rows
+            mem = make_mem_db()
+            try:
+                if bm_rows:
+                    mem.executemany(
+                        "INSERT INTO supplier_benchmarks (id, item_name, category, mandi_rate, unit) VALUES(?,?,?,?,?)",
+                        bm_rows
+                    )
+                if prod_rows:
+                    mem.executemany(
+                        "INSERT INTO products (id, business_id, name, category, cost_price, selling_price, quantity, unit) VALUES(?,?,?,?,?,?,?,?)",
+                        prod_rows
+                    )
+                mem.commit()
+                biz = prod_rows[0][1] if prod_rows else "biz_no_prods"
+                actual = SupplierRateAnalyzer.analyze_margins_and_savings(mem, biz)
+                expected = reference_nested_scan(mem, biz)
+                self.assertEqual(actual, expected)
+                self.assertEqual(actual, {
+                    "total_monthly_saving_potential": 0.0,
+                    "arbitrage_count": 0,
+                    "opportunities": []
+                })
+            finally:
+                mem.close()
 
     # ==========================================================================
     # PHASE 4 TESTS: The MMP (Subscription Tiers & Monetization)
