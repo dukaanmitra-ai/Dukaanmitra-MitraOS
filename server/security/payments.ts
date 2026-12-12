@@ -196,6 +196,7 @@ function createFirestorePaymentPersistence(): PaymentPersistenceAdapter {
         tx.update(shopRef, {
           status: "active",
           plan: orderData.plan,
+          mrr: AUTHORITATIVE_PLAN_CATALOG[orderData.plan].amountInr,
           paid_till: paidTill,
           updated_at: new Date(),
         });

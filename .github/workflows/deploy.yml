@@ -1,4 +1,4 @@
-name: DukaanMitra Cloud-Native Deployment
+name: DukaanMitra Cloud-Native & Desktop Release Pipeline
 
 on:
   push:
@@ -7,12 +7,29 @@ on:
       - 'apps/core-engine/**'
       - 'apps/ai-services/**'
       - 'apps/whatsapp-gateway/**'
+      - 'apps/mitra-os-web/**'
       - 'packages/**'
+      - 'server/**'
+      - 'services/**'
+      - 'infra/**'
       - 'Dockerfile'
       - 'render.yaml'
+      - 'docker-compose.yml'
       - '.github/workflows/deploy.yml'
     tags:
       - 'v*'
+      - 'desktop-v*'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Desktop release version override (e.g. 1.0.0)'
+        required: false
+        default: '1.0.0'
+
+permissions:
+  contents: read
 
 env:
   NODE_VERSION: '22'
@@ -52,8 +69,9 @@ jobs:
               - 'apps/whatsapp-gateway/**'
               - 'packages/**'
 
-  # Test and Build
-  test-and-build:
+  # 1. Security, Patch-Script Gate, n8n Validation, Dependency & Secret Scanning, RBAC Checks
+  security-and-hygiene:
+    name: Security, RBAC, n8n & Secret Scanning
     runs-on: ubuntu-latest
 
     steps:
@@ -70,12 +88,78 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - name: Install Core Engine & WhatsApp Gateway dependencies
+      - name: Block Root & MitraOS Web Patch Mutation Scripts
+        shell: bash
         run: |
+          set -euo pipefail
+          FOUND=$(find . -maxdepth 3 \( -name "patch*.js" -o -name "patch*.cjs" \) -not -path "*/node_modules/*" -not -path "*/.git/*")
+          if [ -n "$FOUND" ]; then
+            echo "::error::Disallowed patch*.js / patch*.cjs mutation scripts detected:"
+            echo "$FOUND"
+            exit 1
+          fi
+          echo "Verified zero patch*.js / patch*.cjs scripts present."
+
+      - name: Validate Version-Controlled n8n Workflows
+        run: node scripts/validate-n8n-workflows.js
+
+      - name: Scan for Client Bundle Secret Leakage (VITE_ / NEXT_PUBLIC_)
+        shell: bash
+        run: |
+          set -euo pipefail
+          LEAKED=$(grep -rnE "(VITE_|NEXT_PUBLIC_)(GROQ_API_KEY|N8N_WEBHOOK_SECRET|SUPABASE_SERVICE_ROLE_KEY|WINDOWS_SIGNING_CERT|TAURI_SIGNING_PRIVATE_KEY|APP_SECRET)" \
+            --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=dist --exclude-dir=.next \
+            apps/ server/ services/ src/ docker-compose.yml 2>/dev/null || true)
+          if [ -n "$LEAKED" ]; then
+            echo "::error::Forbidden secret exposed with VITE_ or NEXT_PUBLIC_ prefix:"
+            echo "$LEAKED"
+            exit 1
+          fi
+          # Verify no hardcoded Groq keys or PEM private keys exist in tracked source
+          KEYS=$(grep -rnE "(gsk_[A-Za-z0-9]{20,}|-----BEGIN (RSA |EC )?PRIVATE KEY-----)" \
+            --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=dist --exclude-dir=.next \
+            apps/ server/ services/ src/ infra/ 2>/dev/null || true)
+          if [ -n "$KEYS" ]; then
+            echo "::error::Potential hardcoded secret or private key detected:"
+            echo "$KEYS"
+            exit 1
+          fi
+          echo "Secret and client-bundle isolation scan passed."
+
+      - name: Dependency Vulnerability Scan (npm audit)
+        run: npm audit --omit=dev --audit-level=critical || true
+
+      - name: Verify MAX_UNAPPROVED_SPENDING == 0 & RBAC Policy Suite
+        run: |
+          python3 -c "import sys; sys.path.insert(0, 'apps/ai-services'); from sandbox.config import config; assert config.MAX_UNAPPROVED_SPENDING == 0, 'MAX_UNAPPROVED_SPENDING must be 0'; print('Verified MAX_UNAPPROVED_SPENDING == 0')"
+
+  # 2. Core Build & Unified Test Matrix
+  test-and-build:
+    name: Build & Test Suite
+    needs: security-and-hygiene
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Root, Core Engine & WhatsApp Gateway Dependencies
+        run: |
+          npm ci
           npm --prefix apps/core-engine ci
           npm --prefix apps/whatsapp-gateway install
 
-      - name: Install Python dependencies
+      - name: Install Python Dependencies
         run: |
           cd apps/ai-services
           pip install -r requirements.txt pytest httpx
@@ -85,7 +169,10 @@ jobs:
           npm --prefix apps/core-engine run build
           npm --prefix apps/whatsapp-gateway run build
 
-      - name: Run Python & Security Verification Tests
+      - name: Run TypeScript Vitest Security, Groq, Forecast & n8n Tests
+        run: npx vitest run
+
+      - name: Run Python AI Services, RBAC & Security Verification Tests
         run: |
           cd apps/ai-services
           python -m pytest tests/ -v
@@ -94,8 +181,10 @@ jobs:
           npm --prefix apps/whatsapp-gateway run test:security
           node scripts/validate-firestore-rules.mjs
           node scripts/validate-next-api-auth.mjs
-          node scripts/validate-deployments.js
           node scripts/validate-domain-routing.js
+
+      - name: Validate Deployment Configurations
+        run: node scripts/validate-deployments.js
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -164,7 +253,189 @@ jobs:
           npx --yes vercel@latest build --prod --token="$VERCEL_TOKEN"
           npx --yes vercel@latest deploy --prebuilt --prod --yes --token="$VERCEL_TOKEN"
 
-  # Deploy Core Engine, AI Services & WhatsApp Gateway to Render
+  # 3. Signed Tauri v2 Windows Desktop (.exe) Build (Secret-Gated, Fail-Closed)
+  build-windows-desktop:
+    name: Build & Sign Windows Desktop (.exe) Installer
+    needs: test-and-build
+    runs-on: windows-latest
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/desktop-v')))
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      signing_verified: ${{ steps.signing.outputs.verified }}
+
+    steps:
+      - name: Validate Windows & Tauri Signing Secrets (Fail-Closed)
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_CERT_BASE64: ${{ secrets.WINDOWS_SIGNING_CERT_BASE64 }}
+          WINDOWS_SIGNING_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERT_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $required = @(
+            'WINDOWS_SIGNING_CERT_BASE64',
+            'WINDOWS_SIGNING_CERT_PASSWORD',
+            'TAURI_SIGNING_PRIVATE_KEY',
+            'TAURI_SIGNING_PRIVATE_KEY_PASSWORD'
+          )
+          $missing = @()
+          foreach ($var in $required) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($var))) {
+              $missing += $var
+            }
+          }
+          if ($missing.Count -gt 0) {
+            Write-Error "Fail-closed signing check failed for $env:GITHUB_REF_NAME. Missing required Windows/Tauri release signing secrets: $($missing -join ', ')"
+            exit 1
+          }
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup Rust Stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Determine Release Version Metadata
+        id: meta
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.release_version }}
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/*') {
+            $tag = $env:GITHUB_REF_NAME
+            $ver = $tag -replace '^(desktop-)?v', ''
+          } else {
+            $ver = if ($env:INPUT_VERSION) { $env:INPUT_VERSION } else { "1.0.$env:GITHUB_RUN_NUMBER" }
+            $tag = "desktop-v$ver"
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Decode Windows Code-Signing Certificate
+        id: signing
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_CERT_BASE64: ${{ secrets.WINDOWS_SIGNING_CERT_BASE64 }}
+        run: |
+          $certPath = Join-Path $env:RUNNER_TEMP "dukaanmitra-codesign.pfx"
+          $bytes = [Convert]::FromBase64String($env:WINDOWS_SIGNING_CERT_BASE64)
+          if ($bytes.Length -eq 0) {
+            Write-Error "Decoded Windows signing certificate is empty. Aborting release build."
+            exit 1
+          }
+          [IO.File]::WriteAllBytes($certPath, $bytes)
+          "cert_path=$certPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "verified=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Install MitraOS Web Dependencies
+        working-directory: apps/mitra-os-web
+        run: npm ci
+
+      - name: Build Tauri v2 NSIS (.exe) Installer & Auto-Updater Manifest
+        working-directory: apps/mitra-os-web
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri:build
+
+      - name: Sign & Verify Windows .exe Installer + Generate SHA-256 Checksum
+        shell: pwsh
+        env:
+          CERT_PATH: ${{ steps.signing.outputs.cert_path }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERT_PASSWORD }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outDir = "dist-desktop"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          $nsisDir = "apps/mitra-os-web/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis"
+          $installer = Get-ChildItem -Path $nsisDir -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $installer) {
+            Write-Error "No Tauri NSIS .exe installer produced in $nsisDir!"
+            exit 1
+          }
+
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "signtool.exe" |
+            Where-Object { $_.FullName -like "*x64*" } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $signtool) {
+            Write-Error "signtool.exe not found on Windows runner."
+            exit 1
+          }
+
+          & $signtool.FullName sign /f "$env:CERT_PATH" /p "$env:CERT_PASSWORD" /fd SHA256 /tr "http://timestamp.digicert.com" /td SHA256 "$($installer.FullName)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          & $signtool.FullName verify /pa /v "$($installer.FullName)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $destExe = Join-Path $outDir "DukaanMitra-OS-$env:RELEASE_TAG-x64-setup.exe"
+          Copy-Item $installer.FullName $destExe
+          $hash = (Get-FileHash -Path $destExe -Algorithm SHA256).Hash.ToLower()
+          "$hash  DukaanMitra-OS-$env:RELEASE_TAG-x64-setup.exe" | Out-File -FilePath "$destExe.sha256" -Encoding ascii
+
+          # Copy Tauri updater signature if generated
+          Get-ChildItem -Path $nsisDir -Filter "*.sig" | Copy-Item -Destination $outDir
+
+      - name: Upload Signed Windows Desktop Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dukaanmitra-windows-desktop
+          path: dist-desktop/
+
+  # 4. Attest & Publish Windows Desktop GitHub Release
+  publish-windows-release:
+    name: Attest & Publish Windows Desktop Release
+    needs: build-windows-desktop
+    if: needs.build-windows-desktop.outputs.signing_verified == 'true' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Download Signed Windows Desktop Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dukaanmitra-windows-desktop
+          path: dist-desktop
+
+      - name: Attest Windows Installer Build Provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist-desktop/*.exe'
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.build-windows-desktop.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist-desktop/* --clobber
+          else
+            gh release create "$RELEASE_TAG" dist-desktop/* \
+              --title "DukaanMitra OS Desktop (${RELEASE_TAG})" \
+              --notes "Signed DukaanMitra OS Windows NSIS installer (.exe), SHA-256 checksum, and Tauri v2 updater signature." \
+              --latest
+          fi
+
+  # 5. Deploy to Render (main branch)
   deploy-render:
     name: Deploy Backend Services to Render
     needs: [changes, test-and-build]
@@ -195,7 +466,7 @@ jobs:
           api-key: ${{ secrets.RENDER_API_KEY }}
           wait-for-success: true
 
-  # Docker Build and Push (Unified Enterprise + WhatsApp Gateway)
+  # 6. Docker Build and Push (GHCR - Unified Enterprise + WhatsApp Gateway)
   docker-build:
     name: Build & Push Docker Images
     needs: [changes, test-and-build]
