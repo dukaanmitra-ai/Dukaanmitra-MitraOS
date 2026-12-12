@@ -1,4 +1,4 @@
-﻿/**
+/**
  * DukaanMitra AI Technologies Private Limited
  * Daemonized Production Process Supervisor & Launcher
  */
@@ -55,13 +55,20 @@ try {
   console.error('[LAUNCHER] Build verification error:', err.message);
 }
 
-// 2. Initialize Database and WAL Mode
-console.log('[LAUNCHER] Step 2: Initializing SQLite schemas and platform tables...');
+// 2. Initialize Database Schema (PostgreSQL in production via DATABASE_URL)
+console.log('[LAUNCHER] Step 2: Verifying database configuration and initializing schemas...');
 try {
-  execSync('python -c "import app, superintelligence, company_entity, dukaanmitra_platform; app.init_db(); superintelligence.init_superintelligence_db(\'dukaanmitra.db\'); company_entity.init_company_db(\'dukaanmitra.db\'); dukaanmitra_platform.init_platform_db(\'dukaanmitra.db\'); print(\'Database ready in WAL mode with all platform tables.\')"', {
-    cwd: aiDir,
-    stdio: 'inherit'
-  });
+  if (process.env.DATABASE_URL) {
+    execSync('python -c "import app; app.init_db(); print(\'PostgreSQL database schemas verified.\')"', {
+      cwd: aiDir,
+      stdio: 'inherit'
+    });
+  } else {
+    execSync('python -c "import app; app.init_db(); print(\'Local development database ready.\')"', {
+      cwd: aiDir,
+      stdio: 'inherit'
+    });
+  }
 } catch (err) {
   console.warn('[LAUNCHER] Database initialization warning:', err.message);
 }
@@ -88,7 +95,7 @@ const coreProcess = spawn('node', [coreDist], {
   detached: true,
   stdio: ['ignore', coreOut, coreErr],
   shell: true,
-  env: { ...process.env, NODE_ENV: 'production', PORT: '3000', QUEUE_MODE: 'memory' }
+  env: { ...process.env, NODE_ENV: 'production', PORT: process.env.PORT || '3000' }
 });
 coreProcess.unref();
 

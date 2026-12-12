@@ -12,12 +12,12 @@ import hmac
 import json
 import os
 import re
-import sqlite3
 import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set
+import db_adapter
 from compliance_rules import (
     calculate_gst_breakdown,
     get_compliance_calendar,
@@ -51,15 +51,47 @@ PROMPT_INJECTION_PATTERNS = [
 
 VALID_ROLES = frozenset({"owner", "manager", "staff", "franchise_admin", "super_admin"})
 
-# Per-tenant sliding window rate limit buckets
+# Per-tenant sliding window rate limit buckets (non-production fallback only when REDIS_URL is unset)
 _RATE_BUCKETS: Dict[str, List[float]] = {}
+_RATE_LIMIT_REDIS_CLIENT: Any = None
+_RATE_LIMIT_REDIS_URL: Optional[str] = None
+
+
+def set_rate_limit_redis_client(client: Any) -> None:
+    """Test hook to inject a shared Redis client for sliding-window rate limiting."""
+    global _RATE_LIMIT_REDIS_CLIENT, _RATE_LIMIT_REDIS_URL
+    _RATE_LIMIT_REDIS_CLIENT = client
+    _RATE_LIMIT_REDIS_URL = "__injected__" if client is not None else None
+
+
+def _get_rate_limit_redis() -> Any:
+    global _RATE_LIMIT_REDIS_CLIENT, _RATE_LIMIT_REDIS_URL
+    if _RATE_LIMIT_REDIS_URL == "__injected__" and _RATE_LIMIT_REDIS_CLIENT is not None:
+        return _RATE_LIMIT_REDIS_CLIENT
+
+    redis_url = os.getenv("REDIS_URL", "").strip()
+    if db_adapter.is_production() and (not redis_url or redis_url.lower() == "memory"):
+        raise RuntimeError(
+            "REDIS_URL must be configured to a valid Redis URL in production for shared MCP rate limiting."
+        )
+    if not redis_url or redis_url.lower() == "memory":
+        return None
+
+    if _RATE_LIMIT_REDIS_CLIENT is not None and _RATE_LIMIT_REDIS_URL == redis_url:
+        return _RATE_LIMIT_REDIS_CLIENT
+
+    try:
+        import redis  # type: ignore
+    except ImportError as exc:
+        raise RuntimeError("redis package is required when REDIS_URL is configured.") from exc
+
+    _RATE_LIMIT_REDIS_CLIENT = redis.Redis.from_url(redis_url, decode_responses=True)
+    _RATE_LIMIT_REDIS_URL = redis_url
+    return _RATE_LIMIT_REDIS_CLIENT
 
 
 def get_db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys=ON")
-    return conn
+    return db_adapter.get_db(DB_PATH)
 
 
 class SecurityPolicyException(Exception):
@@ -191,6 +223,23 @@ def verify_signed_mcp_context(
 def _check_rate_limit(key: str, max_per_minute: int) -> None:
     now = time.time()
     window_start = now - 60.0
+    redis_client = _get_rate_limit_redis()
+
+    if redis_client is not None:
+        redis_key = f"mcp:ratelimit:{key}"
+        member = f"{now:.6f}:{uuid.uuid4().hex[:8]}"
+        pipe = redis_client.pipeline()
+        pipe.zremrangebyscore(redis_key, "-inf", window_start)
+        pipe.zcard(redis_key)
+        _, current_count = pipe.execute()
+        if int(current_count) >= max_per_minute:
+            raise SecurityPolicyException("Rate limit exceeded for MCP tool.", status_code=429)
+        pipe = redis_client.pipeline()
+        pipe.zadd(redis_key, {member: now})
+        pipe.expire(redis_key, 120)
+        pipe.execute()
+        return
+
     timestamps = [t for t in _RATE_BUCKETS.get(key, []) if t >= window_start]
     if len(timestamps) >= max_per_minute:
         raise SecurityPolicyException("Rate limit exceeded for MCP tool.", status_code=429)
@@ -211,7 +260,7 @@ def _scan_arguments_for_injection(value: Any) -> None:
             _scan_arguments_for_injection(item)
 
 
-def verify_tenant_access(conn: sqlite3.Connection, tenant_id: str, actor_role: Optional[str] = None):
+def verify_tenant_access(conn: Any, tenant_id: str, actor_role: Optional[str] = None):
     row = conn.execute("SELECT id FROM businesses WHERE id=?", (tenant_id,)).fetchone()
     if not row:
         raise SecurityPolicyException("Tenant isolation error: Business not found or access denied.", status_code=403)
@@ -220,7 +269,7 @@ def verify_tenant_access(conn: sqlite3.Connection, tenant_id: str, actor_role: O
 
 
 def _write_mcp_audit(
-    conn: sqlite3.Connection,
+    conn: Any,
     tenant_id: str,
     actor_id: str,
     action: str,
@@ -243,7 +292,7 @@ def _write_mcp_audit(
                 datetime.now(timezone.utc).isoformat(),
             ),
         )
-    except sqlite3.OperationalError:
+    except Exception:
         # Backward compatibility if table lacks actor_id column in older local sqlite file
         pass
 

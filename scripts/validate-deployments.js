@@ -46,35 +46,69 @@ check("apps/dukaan-in-next/vercel.json is valid Next.js configuration", () => {
   if (json.framework !== 'nextjs') throw new Error("Expected nextjs framework");
 });
 
-// 3. Railway Configuration
-check("railway.json is valid JSON with healthcheck", () => {
-  const file = path.join(ROOT, 'railway.json');
-  const json = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (!json.deploy || !json.deploy.healthcheckPath) throw new Error("Missing deploy.healthcheckPath");
-});
-
-check("railway.toml and Procfile exist", () => {
-  const toml = path.join(ROOT, 'railway.toml');
-  const proc = path.join(ROOT, 'Procfile');
-  if (!fs.existsSync(toml)) throw new Error("Missing railway.toml");
-  if (!fs.existsSync(proc)) throw new Error("Missing Procfile");
-});
-
-// 4. Render Blueprint
-check("render.yaml defines services and persistent disks", () => {
-  const file = path.join(ROOT, 'render.yaml');
+// 3. GCP Cloud Run Terraform & Stateless Containers
+check("infra/terraform/main.tf provisions Cloud SQL, Memorystore, GCS, VPC, and Cloud Run services", () => {
+  const file = path.join(ROOT, 'infra', 'terraform', 'main.tf');
+  if (!fs.existsSync(file)) throw new Error("infra/terraform/main.tf not found");
   const content = fs.readFileSync(file, 'utf8');
-  if (!content.includes('dukaanmitra-os-enterprise')) throw new Error("Missing enterprise service definition");
-  if (!content.includes('healthCheckPath: /api/v1/health')) throw new Error("Missing health check path");
+  for (const required of [
+    'google_sql_database_instance',
+    'google_redis_instance',
+    'google_storage_bucket',
+    'google_vpc_access_connector',
+    'google_secret_manager_secret',
+    'google_cloud_run_v2_service" "core_engine"',
+    'google_cloud_run_v2_service" "ai_services"',
+    'google_cloud_run_v2_service" "whatsapp_gateway"',
+    'min_instance_count',
+    'max_instance_count',
+    'startup_probe',
+    'liveness_probe',
+  ]) {
+    if (!content.includes(required)) throw new Error(`Missing Terraform resource/setting: ${required}`);
+  }
+});
+
+check("Stateless per-service Dockerfiles exist for core-engine, ai-services, and whatsapp-gateway", () => {
+  for (const rel of [
+    path.join('apps', 'core-engine', 'Dockerfile'),
+    path.join('apps', 'ai-services', 'Dockerfile'),
+    path.join('apps', 'whatsapp-gateway', 'Dockerfile'),
+  ]) {
+    const full = path.join(ROOT, rel);
+    if (!fs.existsSync(full)) throw new Error(`Missing ${rel}`);
+  }
+});
+
+check("apps/dukaan-in-next/apphosting.yaml sets maxInstances > 1", () => {
+  const file = path.join(ROOT, 'apps', 'dukaan-in-next', 'apphosting.yaml');
+  const content = fs.readFileSync(file, 'utf8');
+  const match = content.match(/maxInstances:\s*(\d+)/);
+  if (!match || Number(match[1]) <= 1) throw new Error("apphosting.yaml maxInstances must be > 1");
+});
+
+// 4. Archived Legacy PaaS Manifests
+check("Legacy single-instance PaaS manifests are archived under archive/legacy-paas/", () => {
+  for (const name of ['render.yaml', 'railway.json', 'railway.toml', 'Procfile']) {
+    if (fs.existsSync(path.join(ROOT, name))) {
+      throw new Error(`Legacy manifest ${name} should be archived out of repo root`);
+    }
+    if (!fs.existsSync(path.join(ROOT, 'archive', 'legacy-paas', name))) {
+      throw new Error(`Archived manifest archive/legacy-paas/${name} not found`);
+    }
+  }
 });
 
 // 5. Multi-Service Composition
-check("docker-compose.yml defines multi-service orchestration", () => {
+check("docker-compose.yml defines stateless multi-service orchestration with Postgres and Redis", () => {
   const file = path.join(ROOT, 'docker-compose.yml');
   const content = fs.readFileSync(file, 'utf8');
-  if (!content.includes('dukaanmitra-enterprise:')) throw new Error("Missing enterprise container");
-  if (!content.includes('mitra-os-web:')) throw new Error("Missing mitra-os-web container");
-  if (!content.includes('dukaan-in-next:')) throw new Error("Missing dukaan-in-next container");
+  for (const svc of ['postgres:', 'redis:', 'core-engine:', 'ai-services:', 'whatsapp-gateway:', 'mitra-os-web:', 'dukaan-in-next:']) {
+    if (!content.includes(svc)) throw new Error(`Missing ${svc} service in docker-compose.yml`);
+  }
+  if (content.includes('QUEUE_MODE=memory')) {
+    throw new Error("docker-compose.yml must not force QUEUE_MODE=memory");
+  }
 });
 
 // 6. WhatsApp Admin Dev Console

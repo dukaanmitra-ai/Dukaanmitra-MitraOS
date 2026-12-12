@@ -1,41 +1,103 @@
-# Multi-stage production container for DukaanMitra-OS
-# Stage 1: Build TypeScript Core Engine
-FROM node:20-alpine AS core-builder
-WORKDIR /app
-COPY apps/core-engine/package*.json ./apps/core-engine/
-COPY apps/core-engine/prisma ./apps/core-engine/prisma
-RUN npm --prefix apps/core-engine ci
-COPY apps/core-engine ./apps/core-engine
-RUN npm --prefix apps/core-engine run prisma:generate && npm --prefix apps/core-engine run build
+# ==============================================================================
+# Stateless Multi-Target Dockerfile for DukaanMitra-OS Microservices
+# ==============================================================================
+# Build independent stateless service images using --target:
+#   docker build --target core-engine       -t dukaanmitra-core-engine .
+#   docker build --target ai-services       -t dukaanmitra-ai-services .
+#   docker build --target whatsapp-gateway  -t dukaanmitra-whatsapp-gateway .
+# Or build directly from apps/<service>/Dockerfile.
 
-# Stage 2: Unified Production Runner (Node.js + Python 3.11)
-FROM python:3.11-slim-bookworm AS runner
+# ------------------------------------------------------------------------------
+# Target 1: ai-services (FastAPI + Cloud SQL PostgreSQL + GCS + Redis)
+# ------------------------------------------------------------------------------
+FROM python:3.12-slim AS ai-services
 WORKDIR /app
 
-# Install Node.js, SQLite3 and required build tools
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    NODE_ENV=production \
+    DUKAANMITRA_ENV=production \
+    PORT=8000
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
-    sqlite3 \
-    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
-    && apt-get install -y --no-install-recommends nodejs \
+    libpq5 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -m -u 10001 appuser
+
+COPY apps/ai-services/requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir -r ./requirements.txt
+
+COPY apps/ai-services ./
+USER appuser
+
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -fsS "http://localhost:${PORT}/api/health" || exit 1
+
+CMD ["sh", "-c", "uvicorn app:app --host 0.0.0.0 --port ${PORT}"]
+
+# ------------------------------------------------------------------------------
+# Target 2: whatsapp-gateway (Express + Redis Session Store)
+# ------------------------------------------------------------------------------
+FROM node:20-slim AS whatsapp-gateway-builder
+WORKDIR /app
+COPY apps/whatsapp-gateway/package*.json ./
+RUN npm install
+COPY apps/whatsapp-gateway/tsconfig.json ./
+COPY apps/whatsapp-gateway/src ./src
+RUN npm run build
+
+FROM node:20-slim AS whatsapp-gateway
+WORKDIR /app
+ENV NODE_ENV=production \
+    PORT=2785
+
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies
-COPY apps/ai-services/requirements.txt ./apps/ai-services/
-RUN pip install --no-cache-dir -r ./apps/ai-services/requirements.txt
+COPY apps/whatsapp-gateway/package*.json ./
+RUN npm install --omit=dev
+COPY --from=whatsapp-gateway-builder /app/dist ./dist
 
-# Copy built artifacts and source code
-COPY --from=core-builder /app/apps/core-engine/dist ./apps/core-engine/dist
-COPY --from=core-builder /app/apps/core-engine/node_modules ./apps/core-engine/node_modules
-COPY apps/core-engine/package.json ./apps/core-engine/
-COPY apps/ai-services ./apps/ai-services
-COPY scripts ./scripts
-COPY package.json ./
+USER node
+EXPOSE 2785
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -fsS "http://localhost:${PORT}/health" || exit 1
 
-ENV NODE_ENV=production
-ENV PYTHONUNBUFFERED=1
-ENV PORT=3000
+CMD ["node", "dist/gateway.js"]
 
-EXPOSE 3000 8000
+# ------------------------------------------------------------------------------
+# Target 3 (default): core-engine (Node.js + Prisma PostgreSQL + Bull Redis)
+# ------------------------------------------------------------------------------
+FROM node:20-slim AS core-engine-builder
+WORKDIR /app
+COPY apps/core-engine/package*.json ./
+RUN npm ci
+COPY apps/core-engine/prisma ./prisma
+RUN npx prisma generate
+COPY apps/core-engine/tsconfig.json ./
+COPY apps/core-engine/src ./src
+RUN npm run build
 
-CMD ["node", "scripts/start-production.js"]
+FROM node:20-slim AS core-engine
+WORKDIR /app
+ENV NODE_ENV=production \
+    PORT=8080
+
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY apps/core-engine/package*.json ./
+RUN npm ci --omit=dev
+COPY apps/core-engine/prisma ./prisma
+COPY --from=core-engine-builder /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=core-engine-builder /app/node_modules/@prisma/client ./node_modules/@prisma/client
+COPY --from=core-engine-builder /app/dist ./dist
+
+USER node
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -fsS "http://localhost:${PORT}/health" || exit 1
+
+CMD ["node", "dist/index.js"]

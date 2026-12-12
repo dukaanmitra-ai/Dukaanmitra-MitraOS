@@ -35,11 +35,17 @@ app.use(
 );
 app.use(express.static(path.join(__dirname, '../public')));
 
+const isProduction = process.env.NODE_ENV === 'production';
+if (isProduction) {
+  const dbUrl = (process.env.DATABASE_URL || '').trim();
+  if (!dbUrl || process.env.DB_MODE === 'memory') {
+    throw new Error('DATABASE_URL must be configured to a valid PostgreSQL URL in production');
+  }
+}
 const prisma = new PrismaClient();
 const eventStore = new EventStore(prisma);
-const isProduction = process.env.NODE_ENV === 'production';
 const redisUrl = process.env.REDIS_URL || (isProduction ? '' : 'memory');
-if (isProduction && (!redisUrl || redisUrl === 'memory')) {
+if (isProduction && (!redisUrl || redisUrl === 'memory' || process.env.QUEUE_MODE === 'memory')) {
   throw new Error('REDIS_URL must be configured to a valid Redis URL in production');
 }
 const eventRouter = new EventRouter(eventStore, redisUrl);
@@ -142,6 +148,14 @@ if (knowledgeQueue) {
 app.use('/whatsapp', createWhatsAppRoutes(webhookHandler, prisma, eventRouter));
 app.use('/api', createAppRoutes(eventRouter, prisma));
 app.use('/ondc', createOndcRoutes(prisma, eventRouter));
+
+app.get('/health', (_req, res) => {
+  res.json({ status: 'ok', service: 'dukaanmitra-core-engine' });
+});
+
+app.get('/api/health', (_req, res) => {
+  res.json({ status: 'ok', service: 'dukaanmitra-core-engine' });
+});
 
 app.get('/api/info', (req, res) => {
   res.json({

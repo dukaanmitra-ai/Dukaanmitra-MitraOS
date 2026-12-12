@@ -1,35 +1,137 @@
 services:
-  # 1. DukaanMitra Core & Superintelligence Unified Runner
-  dukaanmitra-enterprise:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: dukaanmitra-os:latest
-    container_name: dukaanmitra-enterprise
+  # 0a. Managed-compatible PostgreSQL (local dev mirror of Cloud SQL)
+  postgres:
+    image: postgres:15-alpine
+    container_name: dukaanmitra-postgres
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-dukaanmitra}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-dukaanmitra_dev_password}
+      - POSTGRES_DB=${POSTGRES_DB:-dukaanmitra}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - dukaanmitra-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dukaanmitra}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # 0b. Managed-compatible Redis (local dev mirror of Cloud Memorystore)
+  redis:
+    image: redis:7-alpine
+    container_name: dukaanmitra-redis
     restart: unless-stopped
     ports:
-      - "3000:3000" # Core Engine & Webhooks
-      - "8000:8000" # AI Brain & WhatsApp Admin Dev Console
-    volumes:
-      - dukaanmitra-data:/app/data
-      - dukaanmitra-db:/app/apps/ai-services
+      - "6379:6379"
+    networks:
+      - dukaanmitra-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # 1. Stateless Core Engine (Node.js + Prisma PostgreSQL + Bull Redis)
+  core-engine:
+    build:
+      context: ./apps/core-engine
+      dockerfile: Dockerfile
+    image: dukaanmitra-core-engine:latest
+    container_name: dukaanmitra-core-engine
+    restart: unless-stopped
+    ports:
+      - "3000:8080"
     environment:
       - NODE_ENV=production
-      - QUEUE_MODE=memory
+      - PORT=8080
+      - DATABASE_URL=${DATABASE_URL:-postgresql://dukaanmitra:dukaanmitra_dev_password@postgres:5432/dukaanmitra}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
       - WHATSAPP_VERIFY_TOKEN=${WHATSAPP_VERIFY_TOKEN:-dukaanmitra_verify_token_default}
       - WHATSAPP_APP_SECRET=${WHATSAPP_APP_SECRET:-}
       - WHATSAPP_ACCESS_TOKEN=${WHATSAPP_ACCESS_TOKEN:-}
       - WHATSAPP_PHONE_NUMBER_ID=${WHATSAPP_PHONE_NUMBER_ID:-}
     networks:
       - dukaanmitra-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
       interval: 30s
-      timeout: 10s
+      timeout: 5s
       retries: 3
       start_period: 15s
 
-  # 2. DukaanMitra Mitra-OS Web Storefront Console
+  # 2. Stateless AI Services & MCP Gateway (FastAPI + PostgreSQL + GCS + Redis)
+  ai-services:
+    build:
+      context: ./apps/ai-services
+      dockerfile: Dockerfile
+    image: dukaanmitra-ai-services:latest
+    container_name: dukaanmitra-ai-services
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - NODE_ENV=production
+      - DUKAANMITRA_ENV=production
+      - PORT=8000
+      - DATABASE_URL=${DATABASE_URL:-postgresql://dukaanmitra:dukaanmitra_dev_password@postgres:5432/dukaanmitra}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
+      - GCS_UPLOAD_BUCKET=${GCS_UPLOAD_BUCKET:-dukaanmitra-dev-uploads}
+      - APP_SECRET=${APP_SECRET:-dev_app_secret}
+      - MCP_GATEWAY_SECRET=${MCP_GATEWAY_SECRET:-dev_mcp_secret}
+    networks:
+      - dukaanmitra-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # 3. Stateless WhatsApp Gateway (Express + Redis Session Store)
+  whatsapp-gateway:
+    build:
+      context: ./apps/whatsapp-gateway
+      dockerfile: Dockerfile
+    image: dukaanmitra-whatsapp-gateway:latest
+    container_name: dukaanmitra-whatsapp-gateway
+    restart: unless-stopped
+    ports:
+      - "2785:2785"
+    environment:
+      - NODE_ENV=production
+      - PORT=2785
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
+      - GATEWAY_API_SECRET=${GATEWAY_API_SECRET:-dev_gateway_secret}
+      - CORE_WEBHOOK_URL=http://core-engine:8080/whatsapp/openwa/webhook
+    networks:
+      - dukaanmitra-net
+    depends_on:
+      core-engine:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:2785/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # 4. DukaanMitra Mitra-OS Web Storefront Console
   mitra-os-web:
     image: node:20-alpine
     container_name: dukaanmitra-mitraos-web
@@ -41,13 +143,13 @@ services:
     ports:
       - "5173:5173"
     environment:
-      - VITE_API_URL=http://dukaanmitra-enterprise:8000
+      - VITE_API_URL=http://ai-services:8000
     networks:
       - dukaanmitra-net
     depends_on:
-      - dukaanmitra-enterprise
+      - ai-services
 
-  # 3. Commercial Next.js Portal
+  # 5. Commercial Next.js Portal
   dukaan-in-next:
     image: node:20-alpine
     container_name: dukaanmitra-dukaanin-next
@@ -60,39 +162,15 @@ services:
       - "3002:3002"
     environment:
       - PORT=3002
-      - NEXT_PUBLIC_API_URL=http://dukaanmitra-enterprise:8000
+      - NEXT_PUBLIC_API_URL=http://ai-services:8000
     networks:
       - dukaanmitra-net
     depends_on:
-      - dukaanmitra-enterprise
-
-  # 4. DukaanMitra OpenWA WhatsApp Commerce Gateway (rmyndharis/OpenWA Dashboard & API)
-  openwa-gateway:
-    build:
-      context: ./apps/whatsapp-gateway
-      dockerfile: Dockerfile
-    container_name: openwa-api
-    restart: unless-stopped
-    ports:
-      - "2785:2785" # Dashboard & API bundled on port 2785
-    volumes:
-      - openwa-data:/app/data
-    environment:
-      - NODE_ENV=production
-      - API_PORT=2785
-      - BIND_HOST=0.0.0.0
-      - DATABASE_SYNCHRONIZE=true
-      - CORE_WEBHOOK_URL=http://dukaanmitra-enterprise:3000/whatsapp/openwa/webhook
-    networks:
-      - dukaanmitra-net
-    depends_on:
-      - dukaanmitra-enterprise
+      - ai-services
 
 networks:
   dukaanmitra-net:
     driver: bridge
 
 volumes:
-  dukaanmitra-data:
-  dukaanmitra-db:
-  openwa-data:
+  postgres-data:
