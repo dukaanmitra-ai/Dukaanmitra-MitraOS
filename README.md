@@ -1,3 +1,10 @@
+> [!WARNING]
+> **DEPRECATED & ARCHIVED REPOSITORY**
+> This repository (`dukaanmitra-ai/Dukaanmitra-MitraOS`) has been consolidated into the canonical monorepo and is preserved read-only for audit history. All security fixes (Core Engine HMAC auth, seven-module RBAC & session revocation, and hardened Firestore rules) have been ported to `Dukaanmitra-Platform`.
+>
+> **Active codebase:** [`dukaanmitra-ai/Dukaanmitra-Platform`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform) (see `apps/mitra-os-web/` and `apps/core-engine/`).
+> Please open all issues, security patches, and pull requests in [`dukaanmitra-ai/Dukaanmitra-Platform`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform).
+
 # 🪔 Mitra System
 
 > **Business ko AI se jodte hain.** Website se dukaan tak. WhatsApp se machine tak.
