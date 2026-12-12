@@ -190,7 +190,7 @@ class TestLowStockPartialIndex(unittest.TestCase):
     def test_explain_query_plan_and_result_parity(self):
         ctx = self._mcp_mod.VerifiedMcpContext(
             uid="test_user_mcp",
-            role="owner",
+            role="client",
             tenant_id=self.tenant_id,
         )
         with self._app_mod.db() as conn:
