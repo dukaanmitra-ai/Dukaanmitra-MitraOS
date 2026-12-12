@@ -1,4 +1,5 @@
 import {ReactNode} from 'react';
+import {MotionProvider} from '@/components/motion-provider';
 
 type Props = {
   children: ReactNode;
@@ -10,7 +11,9 @@ type Props = {
 export default function RootLayout({children}: Props) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        <MotionProvider>{children}</MotionProvider>
+      </body>
     </html>
   );
 }

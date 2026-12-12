@@ -1,0 +1,47 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "include-v-in-tag": true,
+  "tag-separator": "-",
+  "packages": {
+    ".": {
+      "release-type": "node",
+      "changelog-path": "updates/changelog.md",
+      "include-component-in-tag": false
+    },
+    "apps/mitra-os-web": {
+      "release-type": "node",
+      "component": "mitra-os-web",
+      "include-component-in-tag": true
+    },
+    "apps/core-engine": {
+      "release-type": "node",
+      "component": "core-engine",
+      "include-component-in-tag": true
+    },
+    "apps/dukaan-in-next": {
+      "release-type": "node",
+      "component": "dukaan-in-next",
+      "include-component-in-tag": true
+    },
+    "apps/ai-services": {
+      "release-type": "simple",
+      "component": "ai-services",
+      "include-component-in-tag": true
+    },
+    "apps/whatsapp-gateway": {
+      "release-type": "node",
+      "component": "whatsapp-gateway",
+      "include-component-in-tag": true
+    },
+    "packages/enterprise-agents": {
+      "release-type": "node",
+      "component": "enterprise-agents",
+      "include-component-in-tag": true
+    },
+    "sdks/dukaan-mitra-sdk": {
+      "release-type": "node",
+      "component": "dukaan-mitra-sdk",
+      "include-component-in-tag": true
+    }
+  }
+}

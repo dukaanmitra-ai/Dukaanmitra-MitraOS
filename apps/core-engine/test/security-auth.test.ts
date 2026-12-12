@@ -59,21 +59,21 @@ async function httpRequest(
 async function main() {
   // 1. Unit tests for verifySignedCoreContext
   const valid = signCoreContext({
-    uid: 'owner_1',
-    role: 'owner',
+    uid: 'client_1',
+    role: 'client',
     storeId: 'store_A',
     exp: Math.floor(Date.now() / 1000) + 60,
   });
   const ctx = verifySignedCoreContext(valid.encoded, valid.signature, TEST_SECRET);
   assert(ctx !== null, 'Valid signed core context must verify');
-  assert.equal(ctx.uid, 'owner_1');
-  assert.equal(ctx.role, 'owner');
+  assert.equal(ctx.uid, 'client_1');
+  assert.equal(ctx.role, 'client');
   assert.equal(ctx.storeId, 'store_A');
 
   // Expired token rejected
   const expired = signCoreContext({
-    uid: 'owner_1',
-    role: 'owner',
+    uid: 'client_1',
+    role: 'client',
     storeId: 'store_A',
     exp: Math.floor(Date.now() / 1000) - 10,
   });
@@ -133,22 +133,22 @@ async function main() {
     });
     assert.equal(crossTenant.status, 403);
 
-    // Franchise admin cannot mutate sales (403)
-    const franchise = signCoreContext({
-      uid: 'fa_1',
-      role: 'franchise_admin',
+    // Non-owner role (sales_rep) cannot mutate owner-only endpoints like POST /knowledge (403)
+    const salesRep = signCoreContext({
+      uid: 'sr_1',
+      role: 'sales_rep',
       storeId: 'store_A',
       exp: Math.floor(Date.now() / 1000) + 60,
     });
-    const franchiseMutation = await httpRequest(server, '/api/v1/sales', {
+    const salesRepMutation = await httpRequest(server, '/api/v1/knowledge', {
       method: 'POST',
       headers: {
-        'X-Core-Auth-Context': franchise.encoded,
-        'X-Core-Auth-Signature': franchise.signature,
+        'X-Core-Auth-Context': salesRep.encoded,
+        'X-Core-Auth-Signature': salesRep.signature,
       },
-      body: { storeId: 'store_A', amount: 150, mode: 'CASH' },
+      body: { storeId: 'store_A', title: 'Pricing Policy', content: 'No discount' },
     });
-    assert.equal(franchiseMutation.status, 403);
+    assert.equal(salesRepMutation.status, 403);
 
     // Valid same-tenant POST /sales succeeds with 201 and uses verified storeId
     const okSale = await httpRequest(server, '/api/v1/sales', {

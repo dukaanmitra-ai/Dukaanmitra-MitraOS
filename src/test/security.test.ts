@@ -183,7 +183,7 @@ function createInMemoryOnboardingStore(): {
       const shopId = generateShopId();
       const provisioned: ProvisionedShopResult = {
         shopId,
-        role: "owner",
+        role: "client",
         alreadyProvisioned: false,
         shop: {
           id: shopId,
@@ -221,13 +221,13 @@ describe("Phase 3 Security Verification Matrix (18 Mandatory Scenarios)", () => 
         tok_super_admin: { uid: "uid_super", email: "admin@dukaanmitra.in", auth_time: nowSec() - 30 },
       },
       users: {
-        uid_owner_a: { uid: "uid_owner_a", email: "a@shop.in", role: "owner", status: "active", shopId: "shop_A" },
-        uid_staff_a: { uid: "uid_staff_a", email: "staff@shop.in", role: "staff", status: "active", shopId: "shop_A" },
-        uid_suspended: { uid: "uid_suspended", email: "sus@shop.in", role: "owner", status: "suspended", shopId: "shop_A" },
+        uid_owner_a: { uid: "uid_owner_a", email: "a@shop.in", role: "client", status: "active", shopId: "shop_A" },
+        uid_staff_a: { uid: "uid_staff_a", email: "staff@shop.in", role: "delivery_lead", status: "active", shopId: "shop_A" },
+        uid_suspended: { uid: "uid_suspended", email: "sus@shop.in", role: "client", status: "suspended", shopId: "shop_A" },
         uid_revoked: {
           uid: "uid_revoked",
           email: "rev@shop.in",
-          role: "owner",
+          role: "client",
           status: "active",
           shopId: "shop_A",
           sessionRevokedAt: Date.now() - 10_000, // newer than auth_time (600s ago)
@@ -271,7 +271,7 @@ describe("Phase 3 Security Verification Matrix (18 Mandatory Scenarios)", () => 
     });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { authorized: boolean; shopId: string; role: string };
-    expect(body).toMatchObject({ authorized: true, shopId: "shop_A", role: "owner" });
+    expect(body).toMatchObject({ authorized: true, shopId: "shop_A", role: "client" });
   });
 
   // Scenario 3
@@ -468,7 +468,7 @@ describe("Phase 3 Security Verification Matrix (18 Mandatory Scenarios)", () => 
     });
     expect(valid1.status).toBe(201);
     const body1 = (await valid1.json()) as ProvisionedShopResult;
-    expect(body1.role).toBe("owner");
+    expect(body1.role).toBe("client");
     expect(body1.alreadyProvisioned).toBe(false);
 
     const valid2 = await fetch(`${srv.baseUrl}/api/shops/onboard`, {
@@ -491,7 +491,7 @@ describe("Phase 3 Security Verification Matrix (18 Mandatory Scenarios)", () => 
     const ownerSession: AuthSession = {
       uid: "uid_owner_a",
       email: "a@shop.in",
-      role: "owner",
+      role: "client",
       legacyRole: "merchant",
       status: "active",
       shopId: "shop_A",
@@ -522,14 +522,12 @@ describe("Phase 3 Security Verification Matrix (18 Mandatory Scenarios)", () => 
       // Must NOT contain invalid Firestore Rules v2 `if (...) return` syntax or hardcoded email
       expect(rules).not.toMatch(/if\s*\([^)]+\)\s*return/);
       expect(rules).not.toContain("AMITSHARMA99976@gmail.com");
-      // Rules invariants
-      expect(rules).toContain("isSessionNotRevoked(profile)");
+      // Rules invariants (5-tier custom claims)
+      expect(rules).toContain("hasValidClaims()");
       expect(rules).toContain(
-        "!diff.affectedKeys().hasAny(['uid', 'role', 'status', 'shopId', 'sessionRevokedAt', 'createdAt'])",
+        "!diff.affectedKeys().hasAny(['uid', 'role', 'status', 'shopId', 'tenantId', 'tierVersion', 'sessionRevokedAt', 'createdAt'])",
       );
-      expect(rules).toContain(
-        "'shop_id', 'phone', 'totalUdhaar', 'total_spent'",
-      );
+      expect(rules).toContain("canApproveLedger()");
       expect(rules).toContain("allow update, delete: if false;");
       expect(rules).toContain("allow create, update, delete: if false;");
       expect(rules).toContain("match /{document=**}");
@@ -554,10 +552,26 @@ describe("Phase 3 Security Verification Matrix (18 Mandatory Scenarios)", () => 
     expect(await unknownTool.json()).toMatchObject({ code: "TOOL_NOT_ALLOWED" });
 
     // Scenario 13b: Sensitive tool requires explicit human approval (AI cannot self-approve)
-    const approvalReq = await fetch(`${srv.baseUrl}/api/ai/tool`, {
+    // Client cannot invoke finance/super_admin approval tool
+    const clientApproveDenied = await fetch(`${srv.baseUrl}/api/ai/tool`, {
       method: "POST",
       headers: {
         Authorization: "Bearer tok_owner_a",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        shopId: "shop_A",
+        toolName: "approve_purchase_order",
+        arguments: { order_id: "po_999", action: "approve" },
+      }),
+    });
+    expect(clientApproveDenied.status).toBe(403);
+
+    // Super admin invoking sensitive tool without humanApproved flag gets approval_required
+    const approvalReq = await fetch(`${srv.baseUrl}/api/ai/tool`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer tok_super_admin",
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
@@ -596,12 +610,12 @@ describe("Phase 3 Security Verification Matrix (18 Mandatory Scenarios)", () => 
     expect(forgedApprover.status).toBe(403);
     expect(await forgedApprover.json()).toMatchObject({ code: "FORGED_PRIVILEGE_PARAM" });
 
-    // Direct guard unit check: verified human approval executes ONLY for owner on own tenant
-    const ownerCtx: ServerAuthContext = await verifyBearerAuthContext("Bearer tok_owner_a", {
+    // Direct guard unit check: verified human approval executes ONLY for finance/super_admin
+    const approverCtx: ServerAuthContext = await verifyBearerAuthContext("Bearer tok_super_admin", {
       deps: baseAuthDeps(),
     });
     const execDecision = await authorizeAndExecuteAiTool({
-      authContext: ownerCtx,
+      authContext: approverCtx,
       targetShopId: "shop_A",
       toolName: "approve_purchase_order",
       rawArguments: { order_id: "po_999", action: "approve" },

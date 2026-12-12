@@ -46,16 +46,16 @@ def _make_signed_context(payload: dict, secret: str = TEST_SECRET):
 
 def test_mcp_verify_signed_context_valid():
     payload = {
-        "uid": "user_owner_1",
-        "role": "owner",
+        "uid": "user_client_1",
+        "role": "client",
         "tenant_id": "shop_123",
         "human_approved": True,
         "exp": time.time() + 120,
     }
     encoded, sig = _make_signed_context(payload)
     ctx = verify_signed_mcp_context(encoded, sig, secret=TEST_SECRET)
-    assert ctx.uid == "user_owner_1"
-    assert ctx.role == "owner"
+    assert ctx.uid == "user_client_1"
+    assert ctx.role == "client"
     assert ctx.tenant_id == "shop_123"
     assert ctx.human_approved is True
 
@@ -63,7 +63,7 @@ def test_mcp_verify_signed_context_valid():
 def test_mcp_fails_closed_when_secret_missing():
     payload = {
         "uid": "user_1",
-        "role": "owner",
+        "role": "client",
         "tenant_id": "shop_1",
         "exp": time.time() + 120,
     }
@@ -82,7 +82,7 @@ def test_mcp_rejects_missing_headers():
 def test_mcp_rejects_invalid_hmac_signature():
     payload = {
         "uid": "user_1",
-        "role": "owner",
+        "role": "client",
         "tenant_id": "shop_1",
         "exp": time.time() + 120,
     }
@@ -95,7 +95,7 @@ def test_mcp_rejects_invalid_hmac_signature():
 def test_mcp_rejects_expired_context():
     payload = {
         "uid": "user_1",
-        "role": "owner",
+        "role": "client",
         "tenant_id": "shop_1",
         "exp": time.time() - 10,
     }
@@ -119,7 +119,7 @@ def test_mcp_rejects_invalid_role_and_missing_tenant():
 
     missing_tenant = {
         "uid": "user_1",
-        "role": "owner",
+        "role": "client",
         "tenant_id": "",
         "exp": time.time() + 120,
     }

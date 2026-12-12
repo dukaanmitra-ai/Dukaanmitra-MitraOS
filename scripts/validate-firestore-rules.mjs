@@ -23,25 +23,27 @@ const rules = fs.readFileSync(RULES_PATH, 'utf8');
 
 check('Uses Firestore rules_version 2', /rules_version\s*=\s*'2'/.test(rules));
 check(
-  'Enforces sessionRevokedAt check via isSessionNotRevoked(profile)',
-  rules.includes('function isSessionNotRevoked(profile)') &&
-    rules.includes('sessionRevokedAt') &&
-    rules.includes('request.auth.token.auth_time * 1000 >= profile.sessionRevokedAt.toMillis()'),
+  'Enforces signed 5-tier RBAC custom claims via hasValidClaims()',
+  rules.includes('function hasValidClaims()') &&
+    rules.includes('request.auth.token.tierVersion == 1') &&
+    rules.includes("request.auth.token.status == 'active'") &&
+    rules.includes("['super_admin', 'sales_rep', 'delivery_lead', 'finance', 'client']"),
 );
 check(
-  'Enforces active user & non-revoked session via isActiveUser(profile)',
-  rules.includes('function isActiveUser(profile)') &&
-    rules.includes("profile.status == 'active' && isSessionNotRevoked(profile)"),
+  'Protects privileged user fields including sessionRevokedAt from self-update',
+  rules.includes('function isValidUserSelfUpdate(userId)') &&
+    rules.includes("'sessionRevokedAt'") &&
+    rules.includes('function isValidUserSelfCreate(userId)'),
 );
 check(
-  'Enforces tenant-scoped shop membership and ownership helpers',
-  rules.includes('function isShopMember(shopId)') &&
-    rules.includes('function isShopOwner(shopId)') &&
-    rules.includes('function isShopOperational(shopId)'),
+  'Enforces tenant-scoped shop isolation and operational helpers',
+  rules.includes('function belongsToTenant(shopId)') &&
+    rules.includes('function isShopOperational(shopId)') &&
+    rules.includes('function canApproveLedger()'),
 );
 check(
-  'Blocks client-side shop provisioning (allow create: if false)',
-  /match \/shops\/\{shopId\}[\s\S]*?allow create:\s*if false;/.test(rules),
+  'Restricts shop provisioning to super_admin (blocks client self-provisioning)',
+  /match \/shops\/\{shopId\}[\s\S]*?allow create:\s*if isSuperAdmin\(\);/.test(rules),
 );
 check(
   'Enforces append-only immutable ledger entries',
