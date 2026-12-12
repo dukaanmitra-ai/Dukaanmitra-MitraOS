@@ -178,7 +178,7 @@ export function assertShopAccess(
  */
 export function assertAdminAccess(
   session: AuthSession | null | undefined,
-  options: { superAdminOnly?: boolean } = {},
+  options: { superAdminOnly?: boolean; allowFinance?: boolean } = {},
 ): AuthSession {
   if (!session) {
     throw new AdapterError(
@@ -202,7 +202,8 @@ export function assertAdminAccess(
     );
   }
 
-  if (!ADMIN_ROLES.has(session.role)) {
+  const isAuthorizedFinance = options.allowFinance && session.role === "finance";
+  if (!ADMIN_ROLES.has(session.role) && !isAuthorizedFinance) {
     throw new AdapterError(
       "FORBIDDEN",
       "Platform administrator privileges are required to view global metrics.",

@@ -1,17 +1,20 @@
-<!-- DEPRECATION NOTICE -->
-> [!WARNING]
-> **This repository is deprecated and scheduled to be archived as read-only.**
+> [!CAUTION]
+> **DEPRECATED & ARCHIVED REPOSITORY**
 >
-> All active development (including security hardening from commit `2622beb`) has been consolidated into the canonical monorepo: **[`dukaanmitra-ai/Dukaanmitra-Platform`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform)**.
+> This repository (`dukaanmitra-ai/Dukaanmitra-MitraOS`) has been consolidated into the sole canonical monorepo: **[`dukaanmitra-ai/Dukaanmitra-Platform`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform)**.
 >
-> - **Mitra-OS Web Console:** [`apps/mitra-os-web/`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/mitra-os-web)
-> - **Core Engine & Auth Middleware:** [`apps/core-engine/`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/core-engine)
-> - **AI Services & MCP Server:** [`apps/ai-services/`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/ai-services)
-> - **Consolidation Blueprint:** [`docs/UNIFIED_MONOREPO_CONSOLIDATION.md`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/blob/main/docs/UNIFIED_MONOREPO_CONSOLIDATION.md)
+> All unique commits (including security hardening commit `2622beb`, MIT `LICENSE`, and the root Vite/Bun application) have been ported to `Dukaanmitra-Platform` with preserved commit attribution. Do not open pull requests or push commits here:
 >
-> Please open all new issues, pull requests, and security fixes in [`dukaanmitra-ai/Dukaanmitra-Platform`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform).
-
----
+> | Legacy Path | Canonical Path in `Dukaanmitra-Platform` |
+> |---|---|
+> | Root Vite/Bun app (`App.tsx`, `server/security/`, `services/adapters/`) | [`Dukaanmitra-Platform/apps/mitra-os-mobile`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/mitra-os-mobile) |
+> | `apps/mitra-os-web/` | [`Dukaanmitra-Platform/apps/mitra-os-web`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/mitra-os-web) |
+> | `apps/whatsapp-gateway/` | [`Dukaanmitra-Platform/apps/whatsapp-gateway`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/whatsapp-gateway) |
+> | `apps/core-engine/` | [`Dukaanmitra-Platform/apps/core-engine`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/core-engine) |
+> | `apps/ai-services/` | [`Dukaanmitra-Platform/apps/ai-services`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/ai-services) |
+> | `apps/dukaan-in-next/` | [`Dukaanmitra-Platform/apps/dukaan-in-next`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/dukaan-in-next) |
+>
+> See the [Consolidation Blueprint](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/blob/main/docs/UNIFIED_MONOREPO_CONSOLIDATION.md) for details. This repository is retained in read-only archived state to preserve historical commit hashes and audit trails.
 
 # 🪔 Mitra System
 
