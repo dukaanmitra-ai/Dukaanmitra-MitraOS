@@ -13,16 +13,6 @@ on:
       - '.github/workflows/deploy.yml'
     tags:
       - 'v*'
-  pull_request:
-    branches: [main]
-    paths:
-      - 'apps/core-engine/**'
-      - 'apps/ai-services/**'
-      - 'apps/whatsapp-gateway/**'
-      - 'packages/**'
-      - 'Dockerfile'
-      - 'render.yaml'
-      - '.github/workflows/deploy.yml'
 
 env:
   NODE_VERSION: '22'
