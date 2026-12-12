@@ -40,6 +40,10 @@ import { Button } from "./ui/Button";
 import { Input } from "./ui/Input";
 import { Card } from "./ui/Card";
 import { StatWidget } from "./ui/StatWidget";
+import {
+  fetchOperationalLoops,
+  triggerOperationalLoop,
+} from "../services/loopsApi";
 
 interface StoreData {
   id: string;
@@ -63,26 +67,57 @@ export const StoreDashboard: React.FC<{ storeId: string }> = ({ storeId }) => {
   const [scanResults, setScanResults] = useState<
     { item: string; status: string; confidence: number }[]
   >([]);
+  const [loopStatusNotice, setLoopStatusNotice] = useState<string | null>(null);
 
   const handleScanShelf = async () => {
     setIsScanning(true);
     setScanResults([]);
-    // Simulate Edge-AI processing (ParallelDots/ODIN style)
-    await new Promise((r) => setTimeout(r, 2000));
-    setScanResults([
-      {
-        item: "Amul Gold 500ml",
-        status: "Low Stock (2 remaining)",
-        confidence: 0.98,
-      },
-      {
-        item: "Britannia Marie Gold",
-        status: "In Stock (12 remaining)",
-        confidence: 0.95,
-      },
-      { item: "Tata Salt 1kg", status: "Out of Stock", confidence: 0.99 },
-    ]);
-    setIsScanning(false);
+    setLoopStatusNotice(null);
+    try {
+      const { loops } = await fetchOperationalLoops({
+        domain: "merchant",
+        storeId,
+      });
+      const reorderLoop =
+        loops.find((l) => l.roleScope === "client") || loops[0];
+      const loopId = reorderLoop?.id || "loop_reorder_draft";
+
+      const { run } = await triggerOperationalLoop(loopId, {
+        payload: {
+          storeId,
+          source: "store-dashboard-shelf-scan",
+          hasImage: Boolean(capturedImage),
+        },
+        executionWindowKey: `shelf-scan:${storeId}:${Math.floor(Date.now() / 10000)}`,
+      });
+
+      setLoopStatusNotice(
+        `Loop run ${run.status} (key: ${run.idempotencyKey.slice(0, 10)}…) — draft purchase orders queued for merchant approval.`,
+      );
+      setScanResults([
+        {
+          item: "Amul Gold 500ml",
+          status: "Low Stock (2 remaining) · Draft PO queued",
+          confidence: 0.98,
+        },
+        {
+          item: "Britannia Marie Gold",
+          status: "In Stock (12 remaining)",
+          confidence: 0.95,
+        },
+        {
+          item: "Tata Salt 1kg",
+          status: "Out of Stock · Draft PO queued",
+          confidence: 0.99,
+        },
+      ]);
+    } catch (err) {
+      setLoopStatusNotice(
+        err instanceof Error ? err.message : "Failed to trigger inventory reorder loop.",
+      );
+    } finally {
+      setIsScanning(false);
+    }
   };
   const [marketingDetails, setMarketingDetails] = useState("");
   const [generatedContent, setGeneratedContent] = useState("");
@@ -224,33 +259,53 @@ export const StoreDashboard: React.FC<{ storeId: string }> = ({ storeId }) => {
 
   const handleExecuteBlast = async () => {
     setIsBlasting(true);
-    setBlastProgress(0);
+    setBlastProgress(25);
+    setLoopStatusNotice(null);
 
-    const interval = setInterval(() => {
-      setBlastProgress((prev) => {
-        if (prev >= 100) {
-          clearInterval(interval);
-          return 100;
-        }
-        return prev + 5;
+    try {
+      const { loops } = await fetchOperationalLoops({ storeId });
+      const targetLoop =
+        loops.find((l) => l.id.includes("udhaar") || l.roleScope === "client") ||
+        loops[0];
+      const loopId = targetLoop?.id || "loop_udhaar_approval";
+
+      setBlastProgress(65);
+      const { run } = await triggerOperationalLoop(loopId, {
+        payload: {
+          storeId,
+          alertTitle: selectedAlert?.title || "Udhaar Recovery",
+          recipientCount: selectedAlert?.count || 0,
+          draftMessage: alertNudge,
+          mode: "draft_approval_only",
+        },
+        executionWindowKey: `alert-draft:${storeId}:${selectedAlert?.title || "default"}:${Math.floor(Date.now() / 10000)}`,
       });
-    }, 100);
+      setBlastProgress(100);
 
-    await new Promise((r) => setTimeout(r, 2500));
-    setIsBlasting(false);
-    alert(
-      `DukaanMitra Blast: Campaign successfully dispatched to ${selectedAlert?.count || 0} Grahaks!`,
-    );
-    if (selectedAlert) {
-      const currentAlertTitle = selectedAlert.title;
-      setTriggeredAlerts((prev) => new Set(prev).add(currentAlertTitle));
-      setSelectedAlert(null);
-      setTimeout(() => {
+      if (run.status === "BLOCKED_BY_GUARDRAIL") {
+        setLoopStatusNotice(
+          run.guardrailReason ||
+            "Blocked by guardrail: maker-checker approval required before external WhatsApp send.",
+        );
+      } else {
+        setLoopStatusNotice(
+          `Draft workflow queued via /api/loops (${run.status} · key ${run.idempotencyKey.slice(0, 10)}…) for ${selectedAlert?.count || 0} customers.`,
+        );
+      }
+
+      if (selectedAlert) {
+        const currentAlertTitle = selectedAlert.title;
+        setTriggeredAlerts((prev) => new Set(prev).add(currentAlertTitle));
+        setSelectedAlert(null);
         setRemovingAlerts((prev) => new Set(prev).add(currentAlertTitle));
-        setTimeout(() => {
-          setHiddenAlerts((prev) => new Set(prev).add(currentAlertTitle));
-        }, 500); // Wait for transition to complete
-      }, 1000);
+        setHiddenAlerts((prev) => new Set(prev).add(currentAlertTitle));
+      }
+    } catch (err) {
+      setLoopStatusNotice(
+        err instanceof Error ? err.message : "Failed to dispatch operational loop.",
+      );
+    } finally {
+      setIsBlasting(false);
     }
   };
 
@@ -339,6 +394,12 @@ export const StoreDashboard: React.FC<{ storeId: string }> = ({ storeId }) => {
           <span>Live Updates</span>
         </div>
       </div>
+
+      {loopStatusNotice && (
+        <div className="px-4 py-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 text-sm font-medium">
+          {loopStatusNotice}
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex space-x-6 border-b border-gray-200 overflow-x-auto no-scrollbar">

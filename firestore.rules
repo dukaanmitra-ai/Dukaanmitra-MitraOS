@@ -173,6 +173,16 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    match /metrics_history/{period} {
+      allow read: if isSuperAdmin() || isSalesRep() || isFinance();
+      allow write: if false;
+    }
+
+    match /invoices/{invoiceId} {
+      allow read: if isSuperAdmin() || isFinance();
+      allow write: if false;
+    }
+
     // =========================================================================
     // User & Order Collections
     // =========================================================================

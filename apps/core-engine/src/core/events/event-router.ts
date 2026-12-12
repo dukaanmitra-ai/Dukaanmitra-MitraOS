@@ -3,6 +3,21 @@ import Queue from 'bull';
 import { BaseEvent, EventType, EventStatus } from './types';
 import { EventStore } from './event-store';
 
+export interface RepeatableJobOptions {
+  jobId?: string;
+  repeat?: {
+    cron: string;
+    tz?: string;
+  };
+}
+
+export interface RepeatableJobInfo {
+  key: string;
+  id?: string | null;
+  cron: string;
+  tz?: string | null;
+}
+
 export const DEAD_LETTER_QUEUE_NAME = 'dead_letter';
 const DEFAULT_RETRY_ATTEMPTS = 3;
 const DEFAULT_BACKOFF_DELAY_MS = 2000;
@@ -10,7 +25,9 @@ const DEFAULT_BACKOFF_DELAY_MS = 2000;
 export interface IQueue {
   name?: string;
   process(handler: (job: Queue.Job<BaseEvent>) => Promise<void>): void;
-  add(data: BaseEvent, opts?: { jobId?: string }): Promise<any>;
+  add(data: BaseEvent, opts?: RepeatableJobOptions): Promise<any>;
+  getRepeatableJobs?(): Promise<RepeatableJobInfo[]>;
+  removeRepeatableByKey?(key: string): Promise<void>;
   pause(): Promise<void>;
   resume(): Promise<void>;
   isPaused(): Promise<boolean>;
@@ -38,6 +55,7 @@ export interface EventRouterOptions {
 
 export class InMemoryQueue implements IQueue {
   private handlers: Array<(job: Queue.Job<BaseEvent>) => Promise<void>> = [];
+  private repeatableJobs: Map<string, { info: RepeatableJobInfo; data: BaseEvent }> = new Map();
   private paused = false;
   private closed = false;
   private pendingJobs: InMemoryJob[] = [];
@@ -60,9 +78,22 @@ export class InMemoryQueue implements IQueue {
     this.handlers.push(handler);
   }
 
-  async add(data: BaseEvent, opts?: { jobId?: string }): Promise<InMemoryJob> {
+  async add(data: BaseEvent, opts?: RepeatableJobOptions): Promise<any> {
     if (this.closed) {
       throw new Error(`Queue ${this.name} is closed`);
+    }
+
+    if (opts?.repeat?.cron) {
+      const id = opts.jobId || `repeat:${Date.now()}`;
+      const key = `${this.name}:${id}:${opts.repeat.cron}:${opts.repeat.tz || 'UTC'}`;
+      const info: RepeatableJobInfo = {
+        key,
+        id,
+        cron: opts.repeat.cron,
+        tz: opts.repeat.tz || null,
+      };
+      this.repeatableJobs.set(key, { info, data });
+      return { id, repeatKey: key, data, opts };
     }
 
     const job: InMemoryJob = {
@@ -81,6 +112,14 @@ export class InMemoryQueue implements IQueue {
 
     this.scheduleJob(job);
     return job;
+  }
+
+  async getRepeatableJobs(): Promise<RepeatableJobInfo[]> {
+    return Array.from(this.repeatableJobs.values()).map((entry) => entry.info);
+  }
+
+  async removeRepeatableByKey(key: string): Promise<void> {
+    this.repeatableJobs.delete(key);
   }
 
   async pause(): Promise<void> {
@@ -193,6 +232,7 @@ export class InMemoryQueue implements IQueue {
 
     this.pendingJobs = [];
     this.handlers = [];
+    this.repeatableJobs.clear();
   }
 }
 
@@ -230,6 +270,8 @@ export class EventRouter {
       'inventory_agent',
       'onboarding_agent',
       'knowledge_agent',
+      // Recurring operational loops orchestrator
+      'loop_orchestrator',
     ];
 
     const isProduction = process.env.NODE_ENV === 'production';
@@ -417,9 +459,81 @@ export class EventRouter {
         await this.enqueue('knowledge_agent', savedEvent);
         break;
 
+      case EventType.LOOP_TRIGGERED:
+        await this.enqueue('loop_orchestrator', savedEvent);
+        break;
+
       default:
         console.warn(`No route defined for event type: ${event.type}`);
     }
+  }
+
+  async scheduleRepeatableLoop(
+    loopId: string,
+    cron: string,
+    payload: Record<string, unknown>,
+    tz = 'Asia/Kolkata',
+  ): Promise<string | null> {
+    const queue = this.queues.get('loop_orchestrator');
+    if (!queue) {
+      throw new Error('Queue loop_orchestrator not found');
+    }
+
+    const jobId = `loop:${loopId}`;
+    const event: BaseEvent = {
+      type: EventType.LOOP_TRIGGERED,
+      source: 'SYSTEM' as BaseEvent['source'],
+      payload: {
+        ...payload,
+        loopId,
+        triggerType: 'SCHEDULED',
+        scheduledAt: new Date().toISOString(),
+      },
+      status: EventStatus.PENDING,
+    };
+
+    const job = await queue.add(event, {
+      jobId,
+      repeat: { cron, tz },
+    });
+
+    if (job?.repeatKey) {
+      return String(job.repeatKey);
+    }
+
+    if (queue.getRepeatableJobs) {
+      const jobs = await queue.getRepeatableJobs();
+      const match = jobs.find((j) => j.id === jobId || j.key.includes(jobId));
+      if (match) return match.key;
+    }
+
+    return `${jobId}:${cron}:${tz}`;
+  }
+
+  async removeRepeatableLoop(loopId: string, repeatKey?: string | null): Promise<boolean> {
+    const queue = this.queues.get('loop_orchestrator');
+    if (!queue || !queue.removeRepeatableByKey) {
+      return false;
+    }
+
+    let removed = false;
+    if (repeatKey) {
+      await queue.removeRepeatableByKey(repeatKey);
+      removed = true;
+    }
+
+    if (queue.getRepeatableJobs) {
+      const jobs = await queue.getRepeatableJobs();
+      const jobId = `loop:${loopId}`;
+      for (const job of jobs) {
+        if (job.key === repeatKey || job.id === jobId || job.key.includes(jobId)) {
+          await queue.removeRepeatableByKey(job.key);
+          removed = true;
+        }
+      }
+    }
+
+    return removed;
   }
 
   async enqueue(queueName: string, event: BaseEvent): Promise<void> {

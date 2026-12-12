@@ -23,6 +23,13 @@ import {
 } from "lucide-react";
 import { Button } from "./Button";
 import { Input } from "./Input";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+  DialogClose,
+} from "./Dialog";
 import { StatusBanner } from "./StatusBanner";
 
 interface AuthModalProps {
@@ -41,8 +48,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-
-  if (!isOpen) return null;
 
   const resetState = () => {
     setEmail("");
@@ -199,37 +204,45 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-[300] flex items-center justify-center p-4">
-      {/* Dark Overlay */}
-      <div
-        className="absolute inset-0 bg-slate-900/80 backdrop-blur-md animate-in fade-in duration-200"
-        onClick={handleClose}
-      />
-
-      {/* Modal Dialog Card */}
-      <div className="relative w-full max-w-lg bg-white rounded-[2.5rem] border-4 border-slate-900 shadow-[16px_16px_0px_0px_rgba(15,23,42,1)] overflow-hidden z-10 animate-in zoom-in-95 duration-200">
-        {/* Header Header */}
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) handleClose();
+      }}
+    >
+      <DialogContent
+        overlayClassName="z-[300] bg-slate-900/80 backdrop-blur-md"
+        className="z-[300] max-w-lg bg-white rounded-[2.5rem] border-4 border-slate-900 shadow-[16px_16px_0px_0px_rgba(15,23,42,1)] overflow-hidden"
+      >
+        {/* Header */}
         <div className="px-8 pt-8 pb-4 flex justify-between items-center border-b border-slate-100">
           <div>
             <span className="text-[9px] font-black uppercase tracking-[0.25em] text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full italic">
               Terminal authentication v2.0
             </span>
-            <h3 className="text-2xl font-black text-slate-900 italic uppercase mt-2 tracking-tight">
-              {mode === "login" && "Merchant Portal Sign In"}
-              {mode === "signup" && "Create Partner Account"}
-              {mode === "forgot" && "Recover Credentials"}
-              {mode === "instructions" && "Configuration Guide"}
-            </h3>
+            <DialogTitle asChild>
+              <h3 className="text-2xl font-black text-slate-900 italic uppercase mt-2 tracking-tight">
+                {mode === "login" && "Merchant Portal Sign In"}
+                {mode === "signup" && "Create Partner Account"}
+                {mode === "forgot" && "Recover Credentials"}
+                {mode === "instructions" && "Configuration Guide"}
+              </h3>
+            </DialogTitle>
+            <DialogDescription className="sr-only">
+              Sign in, create a partner account, or recover your DukaanMitra
+              credentials.
+            </DialogDescription>
           </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={handleClose}
-            aria-label="Close authentication modal"
-            className="h-11 w-11 md:h-11 md:w-11 bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 rounded-xl"
-          >
-            <X size={18} aria-hidden="true" />
-          </Button>
+          <DialogClose asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Close authentication modal"
+              className="h-11 w-11 md:h-11 md:w-11 bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 rounded-xl"
+            >
+              <X size={18} aria-hidden="true" />
+            </Button>
+          </DialogClose>
         </div>
 
         {/* Scrollable Container */}
@@ -550,7 +563,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 };
