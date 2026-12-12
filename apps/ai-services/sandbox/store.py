@@ -66,12 +66,30 @@ def init_sandbox_db(conn: Optional[sqlite3.Connection] = None) -> None:
                 approved_by_user TEXT,
                 decision_notes TEXT,
                 created_at TEXT NOT NULL,
-                resolved_at TEXT
+                resolved_at TEXT,
+                dispatch_status TEXT NOT NULL DEFAULT 'NOT_DISPATCHED' CHECK (dispatch_status IN ('NOT_DISPATCHED', 'DISPATCHED', 'DISPATCH_FAILED')),
+                dispatch_result_json TEXT,
+                dispatched_at TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_sandbox_approvals_tenant
                 ON sandbox_approvals(tenant_id, status);
+            CREATE INDEX IF NOT EXISTS idx_sandbox_approvals_tenant_created
+                ON sandbox_approvals(tenant_id, created_at);
             """
         )
+        # Idempotent schema upgrade for pre-existing SQLite databases
+        existing_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(sandbox_approvals)").fetchall()
+        }
+        if "dispatch_status" not in existing_cols:
+            conn.execute(
+                "ALTER TABLE sandbox_approvals ADD COLUMN dispatch_status TEXT NOT NULL DEFAULT 'NOT_DISPATCHED'"
+            )
+        if "dispatch_result_json" not in existing_cols:
+            conn.execute("ALTER TABLE sandbox_approvals ADD COLUMN dispatch_result_json TEXT")
+        if "dispatched_at" not in existing_cols:
+            conn.execute("ALTER TABLE sandbox_approvals ADD COLUMN dispatched_at TEXT")
         if owns_conn:
             conn.commit()
     finally:
@@ -185,3 +203,125 @@ def resolve_approval_ticket(
     if cur.rowcount == 0:
         return None
     return resolved_at
+
+
+def record_approval_dispatch(
+    conn: sqlite3.Connection,
+    *,
+    ticket_id: str,
+    dispatch_status: str,
+    dispatch_result: Optional[Dict[str, Any]] = None,
+) -> str:
+    """
+    Persists the synchronous dispatch outcome ('DISPATCHED' or 'DISPATCH_FAILED')
+    and execution summary JSON on an approved ticket (caller commits).
+    """
+    dispatched_at = utc_now()
+    conn.execute(
+        """
+        UPDATE sandbox_approvals
+        SET dispatch_status = ?, dispatch_result_json = ?, dispatched_at = ?
+        WHERE id = ?
+        """,
+        (
+            dispatch_status,
+            json.dumps(dispatch_result or {}, ensure_ascii=False, default=str),
+            dispatched_at,
+            ticket_id,
+        ),
+    )
+    return dispatched_at
+
+
+def list_approval_tickets(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    status: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
+    """
+    Lists tenant-scoped approval tickets ordered newest-first.
+    Supports optional status filter matching either `status` (PENDING, APPROVED, REJECTED, EXPIRED)
+    or `dispatch_status` (DISPATCHED, DISPATCH_FAILED).
+    """
+    safe_limit = max(1, min(int(limit), 200))
+    safe_offset = max(0, int(offset))
+
+    if status:
+        normalized = status.strip().upper()
+        if normalized in ("DISPATCHED", "DISPATCH_FAILED", "NOT_DISPATCHED"):
+            rows = conn.execute(
+                """
+                SELECT * FROM sandbox_approvals
+                WHERE tenant_id = ? AND dispatch_status = ?
+                ORDER BY created_at DESC
+                LIMIT ? OFFSET ?
+                """,
+                (tenant_id, normalized, safe_limit, safe_offset),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT * FROM sandbox_approvals
+                WHERE tenant_id = ? AND status = ?
+                ORDER BY created_at DESC
+                LIMIT ? OFFSET ?
+                """,
+                (tenant_id, normalized, safe_limit, safe_offset),
+            ).fetchall()
+    else:
+        rows = conn.execute(
+            """
+            SELECT * FROM sandbox_approvals
+            WHERE tenant_id = ?
+            ORDER BY created_at DESC
+            LIMIT ? OFFSET ?
+            """,
+            (tenant_id, safe_limit, safe_offset),
+        ).fetchall()
+
+    return [dict(r) for r in rows]
+
+
+def list_audit_events(
+    conn: sqlite3.Connection,
+    *,
+    tenant_id: str,
+    status: Optional[str] = None,
+    event_type: Optional[str] = None,
+    run_id: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
+    """Lists tenant-scoped audit events ordered newest-first using the tenant/created_at index."""
+    safe_limit = max(1, min(int(limit), 200))
+    safe_offset = max(0, int(offset))
+
+    clauses = ["tenant_id = ?"]
+    params: List[Any] = [tenant_id]
+
+    if status:
+        clauses.append("status = ?")
+        params.append(status.strip().upper())
+    if event_type:
+        clauses.append("event_type = ?")
+        params.append(event_type.strip())
+    if run_id:
+        clauses.append("run_id = ?")
+        params.append(run_id.strip())
+
+    where_sql = " AND ".join(clauses)
+    params.extend([safe_limit, safe_offset])
+
+    rows = conn.execute(
+        f"""
+        SELECT * FROM sandbox_audit_events
+        WHERE {where_sql}
+        ORDER BY created_at DESC
+        LIMIT ? OFFSET ?
+        """,
+        tuple(params),
+    ).fetchall()
+    return [dict(r) for r in rows]
