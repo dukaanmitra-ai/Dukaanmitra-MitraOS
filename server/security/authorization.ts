@@ -26,6 +26,10 @@ export type PlatformPermission =
   | "ai:approve_action"
   | "whatsapp:send"
   | "billing:manage"
+  | "billing:invoice_read"
+  | "billing:invoice_write"
+  | "mrr:read"
+  | "mrr:write"
   | "sales:metrics"
   | "fulfillment:manage"
   | "admin:metrics"
@@ -49,6 +53,10 @@ export const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPerm
     "ai:approve_action",
     "whatsapp:send",
     "billing:manage",
+    "billing:invoice_read",
+    "billing:invoice_write",
+    "mrr:read",
+    "mrr:write",
     "sales:metrics",
     "fulfillment:manage",
     "admin:metrics",
@@ -65,12 +73,18 @@ export const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPerm
     "insights:read",
     "ai:approve_action",
     "billing:manage",
+    "billing:invoice_read",
+    "billing:invoice_write",
+    "mrr:read",
+    "mrr:write",
     "admin:metrics",
+    "admin:shops",
   ]),
   sales_rep: new Set<PlatformPermission>([
     "shop:read",
     "customer:read",
     "insights:read",
+    "mrr:read",
     "sales:metrics",
     "admin:metrics",
   ]),

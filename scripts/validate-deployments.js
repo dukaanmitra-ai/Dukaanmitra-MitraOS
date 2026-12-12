@@ -69,12 +69,21 @@ check("render.yaml defines services and persistent disks", () => {
 });
 
 // 5. Multi-Service Composition
-check("docker-compose.yml defines multi-service orchestration", () => {
+check("docker-compose.yml defines multi-service orchestration including n8n bridge", () => {
   const file = path.join(ROOT, 'docker-compose.yml');
   const content = fs.readFileSync(file, 'utf8');
   if (!content.includes('dukaanmitra-enterprise:')) throw new Error("Missing enterprise container");
   if (!content.includes('mitra-os-web:')) throw new Error("Missing mitra-os-web container");
   if (!content.includes('dukaan-in-next:')) throw new Error("Missing dukaan-in-next container");
+  if (!content.includes('n8n:')) throw new Error("Missing n8n automation bridge container");
+});
+
+check("Tauri v2 Windows desktop configuration exists and targets NSIS + updater", () => {
+  const file = path.join(ROOT, 'apps', 'mitra-os-web', 'src-tauri', 'tauri.conf.json');
+  if (!fs.existsSync(file)) throw new Error("Missing tauri.conf.json");
+  const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!json.bundle?.targets?.includes('nsis')) throw new Error("Missing nsis target in tauri.conf.json");
+  if (!json.bundle?.createUpdaterArtifacts) throw new Error("createUpdaterArtifacts must be true");
 });
 
 // 6. WhatsApp Admin Dev Console

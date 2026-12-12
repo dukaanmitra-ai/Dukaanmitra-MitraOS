@@ -10,6 +10,7 @@ import {
   Star,
   BookOpen,
   Menu,
+  RefreshCw,
 } from "lucide-react";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/Button";
@@ -49,6 +50,12 @@ const Layout: React.FC<LayoutProps> = ({
       label: "Dashboard",
       icon: <LayoutDashboard size={20} />,
       path: "/dashboard",
+    },
+    {
+      id: "loops",
+      label: "Operational Loops",
+      icon: <RefreshCw size={20} />,
+      path: "/loops",
     },
     {
       id: "whatsapp",
@@ -95,6 +102,12 @@ const Layout: React.FC<LayoutProps> = ({
       label: "Platform Dashboard",
       icon: <ShieldCheck size={20} />,
       path: "/admin",
+    },
+    {
+      id: "loops",
+      label: "Operational Loops",
+      icon: <RefreshCw size={20} />,
+      path: "/loops",
     },
     {
       id: "seo",
@@ -148,6 +161,10 @@ const Layout: React.FC<LayoutProps> = ({
       console.error("Logout failed", err);
     }
   };
+
+  if (activePath.startsWith("/loops")) {
+    return <>{children}</>;
+  }
 
   const isPublicRoute =
     activePath === "/" ||
