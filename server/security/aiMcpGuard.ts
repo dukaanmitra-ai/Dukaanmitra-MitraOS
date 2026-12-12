@@ -158,7 +158,7 @@ export const AI_TOOL_REGISTRY: Readonly<Record<string, RegisteredAiTool>> = Obje
   add_ledger_entry_proposal: {
     name: "add_ledger_entry_proposal",
     access: "write",
-    allowedRoles: new Set<MvpRole>(["owner", "staff", "super_admin"]),
+    allowedRoles: new Set<MvpRole>(["client", "delivery_lead", "finance", "super_admin"]),
     requiresHumanApproval: true,
     maxCallsPerMinute: 20,
     schema: z

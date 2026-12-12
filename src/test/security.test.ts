@@ -838,10 +838,10 @@ describe("Live MCP Proxy Executor & Maker-Checker Approval Workflow", () => {
         tok_super_admin: { uid: "uid_super", email: "admin@dukaanmitra.in", auth_time: nowSec() - 30 },
       },
       users: {
-        uid_owner_a: { uid: "uid_owner_a", email: "owner@shop.in", role: "owner", status: "active", shopId: "shop_A" },
-        uid_owner_a2: { uid: "uid_owner_a2", email: "coowner@shop.in", role: "owner", status: "active", shopId: "shop_A" },
-        uid_staff_a: { uid: "uid_staff_a", email: "staff@shop.in", role: "staff", status: "active", shopId: "shop_A" },
-        uid_owner_b: { uid: "uid_owner_b", email: "b@shop.in", role: "owner", status: "active", shopId: "shop_B" },
+        uid_owner_a: { uid: "uid_owner_a", email: "owner@shop.in", role: "finance", status: "active", shopId: "shop_A" },
+        uid_owner_a2: { uid: "uid_owner_a2", email: "coowner@shop.in", role: "finance", status: "active", shopId: "shop_A" },
+        uid_staff_a: { uid: "uid_staff_a", email: "staff@shop.in", role: "delivery_lead", status: "active", shopId: "shop_A" },
+        uid_owner_b: { uid: "uid_owner_b", email: "b@shop.in", role: "finance", status: "active", shopId: "shop_B" },
         uid_super: { uid: "uid_super", email: "admin@dukaanmitra.in", role: "super_admin", status: "active", shopId: null },
       },
     });
@@ -895,7 +895,7 @@ describe("Live MCP Proxy Executor & Maker-Checker Approval Workflow", () => {
     expect(executorSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         uid: "uid_staff_a",
-        role: "staff",
+        role: "delivery_lead",
         shopId: "shop_A",
         humanApproved: false,
       }),
@@ -910,7 +910,7 @@ describe("Live MCP Proxy Executor & Maker-Checker Approval Workflow", () => {
 
     // Verify TTL clamping to <= 60 seconds
     const signed = signMcpContext(
-      { uid: "uid_staff_a", role: "staff", shopId: "shop_A", humanApproved: false },
+      { uid: "uid_staff_a", role: "delivery_lead", shopId: "shop_A", humanApproved: false },
       secret,
       { nowMs: fixedNowMs, ttlSeconds: 300 },
     );
@@ -919,7 +919,7 @@ describe("Live MCP Proxy Executor & Maker-Checker Approval Workflow", () => {
     ) as { uid: string; role: string; tenant_id: string; exp: number; human_approved: boolean };
     expect(decodedPayload).toEqual({
       uid: "uid_staff_a",
-      role: "staff",
+      role: "delivery_lead",
       tenant_id: "shop_A",
       exp: Math.floor(fixedNowMs / 1000) + 60,
       human_approved: false,
@@ -1048,7 +1048,7 @@ describe("Live MCP Proxy Executor & Maker-Checker Approval Workflow", () => {
       });
       await expect(
         clientMissingUrl(
-          { uid: "uid_owner_a", role: "owner", shopId: "shop_A", humanApproved: false },
+          { uid: "uid_owner_a", role: "finance", shopId: "shop_A", humanApproved: false },
           "get_inventory_summary",
           {},
         ),
