@@ -84,6 +84,19 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+@layer base {
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [role="button"]:focus-visible,
+  [tabindex]:not([tabindex="-1"]):focus-visible {
+    outline: 2px solid var(--color-primary-container, #008376);
+    outline-offset: 2px;
+  }
+}
+
 h1,
 h2,
 h3 {
