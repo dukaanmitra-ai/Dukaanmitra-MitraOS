@@ -380,7 +380,8 @@ def execute_mcp_tool(
             status_code=403,
         )
 
-    if context.role not in policy["allowed_roles"]:
+    canonical_role = resolve_role(context.role)
+    if not canonical_role or canonical_role not in policy["allowed_roles"]:
         raise SecurityPolicyException(
             f"Role '{context.role}' is not permitted to invoke '{tool_name}'.",
             status_code=403,
@@ -401,7 +402,7 @@ def execute_mcp_tool(
 
     with get_db() as conn:
         if tool_name != "get_compliance_deadlines":
-            verify_tenant_access(conn, tenant_id, context.role)
+            verify_tenant_access(conn, tenant_id, canonical_role)
 
         if tool_name == "get_inventory_summary":
             low_only = bool(arguments.get("low_stock_only", False))
