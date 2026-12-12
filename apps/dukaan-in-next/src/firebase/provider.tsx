@@ -160,28 +160,37 @@ export const useFirebase = (): FirebaseContextState => {
     return context;
 };
 
-/** Hook to access Firebase Auth instance. Throws if unavailable. */
+/** Hook to access Firebase Auth instance. Throws if unavailable on client. */
 export const useAuth = (): Auth => {
   const { auth, areServicesAvailable } = useFirebase();
   if (!areServicesAvailable || !auth) {
+    if (typeof window === 'undefined') {
+      return null as unknown as Auth;
+    }
     throw new Error('Firebase Auth is not available in the current context.');
   }
   return auth;
 };
 
-/** Hook to access Firestore instance. Throws if unavailable. */
+/** Hook to access Firestore instance. Throws if unavailable on client. */
 export const useFirestore = (): Firestore => {
   const { firestore, areServicesAvailable } = useFirebase();
   if (!areServicesAvailable || !firestore) {
+    if (typeof window === 'undefined') {
+      return null as unknown as Firestore;
+    }
     throw new Error('Firestore is not available in the current context.');
   }
   return firestore;
 };
 
-/** Hook to access Firebase App instance. Throws if unavailable. */
+/** Hook to access Firebase App instance. Throws if unavailable on client. */
 export const useFirebaseApp = (): FirebaseApp => {
   const { firebaseApp, areServicesAvailable } = useFirebase();
   if (!areServicesAvailable || !firebaseApp) {
+    if (typeof window === 'undefined') {
+      return null as unknown as FirebaseApp;
+    }
     throw new Error('Firebase App is not available in the current context.');
   }
   return firebaseApp;
