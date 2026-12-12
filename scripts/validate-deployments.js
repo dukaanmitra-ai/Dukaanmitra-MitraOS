@@ -100,15 +100,23 @@ check("Legacy single-instance PaaS manifests are archived under archive/legacy-p
 });
 
 // 5. Multi-Service Composition
-check("docker-compose.yml defines stateless multi-service orchestration with Postgres and Redis", () => {
+check("docker-compose.yml defines stateless multi-service orchestration with Postgres, Redis, and n8n bridge", () => {
   const file = path.join(ROOT, 'docker-compose.yml');
   const content = fs.readFileSync(file, 'utf8');
-  for (const svc of ['postgres:', 'redis:', 'core-engine:', 'ai-services:', 'whatsapp-gateway:', 'mitra-os-web:', 'dukaan-in-next:']) {
+  for (const svc of ['postgres:', 'redis:', 'core-engine:', 'ai-services:', 'whatsapp-gateway:', 'mitra-os-web:', 'dukaan-in-next:', 'n8n:']) {
     if (!content.includes(svc)) throw new Error(`Missing ${svc} service in docker-compose.yml`);
   }
   if (content.includes('QUEUE_MODE=memory')) {
     throw new Error("docker-compose.yml must not force QUEUE_MODE=memory");
   }
+});
+
+check("Tauri v2 Windows desktop configuration exists and targets NSIS + updater", () => {
+  const file = path.join(ROOT, 'apps', 'mitra-os-web', 'src-tauri', 'tauri.conf.json');
+  if (!fs.existsSync(file)) throw new Error("Missing tauri.conf.json");
+  const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!json.bundle?.targets?.includes('nsis')) throw new Error("Missing nsis target in tauri.conf.json");
+  if (!json.bundle?.createUpdaterArtifacts) throw new Error("createUpdaterArtifacts must be true");
 });
 
 // 6. WhatsApp Admin Dev Console

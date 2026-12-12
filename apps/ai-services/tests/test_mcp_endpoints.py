@@ -91,8 +91,6 @@ class TestMcpIntegration(unittest.TestCase):
         self.assertIn("validate_gst_invoice", tool_names)
         self.assertIn("get_compliance_deadlines", tool_names)
         self.assertIn("approve_purchase_order", tool_names)
-        self.assertIn("validate_gst_invoice", tool_names)
-        self.assertIn("get_compliance_deadlines", tool_names)
 
     def test_03_mcp_tool_execution(self):
         """Verifies authenticated MCP tool call execution with signed 5-tier context."""

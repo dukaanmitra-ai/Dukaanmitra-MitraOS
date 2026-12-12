@@ -22,6 +22,11 @@ export enum EventType {
   ONBOARD_START = 'ONBOARD_START',
   STORE_ONBOARDED = 'STORE_ONBOARDED',
   KNOWLEDGE_CAPTURED = 'KNOWLEDGE_CAPTURED',
+
+  // Operational loops orchestrator
+  LOOP_TRIGGERED = 'LOOP_TRIGGERED',
+  LOOP_COMPLETED = 'LOOP_COMPLETED',
+  LOOP_PAUSED = 'LOOP_PAUSED',
 }
 
 export enum EventSource {
