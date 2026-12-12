@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/Button";
+import { SkipLink } from "./ui/SkipLink";
 import { MunimChatWidget } from "./MunimChatWidget";
 
 interface NavItem {
@@ -187,6 +188,7 @@ const Layout: React.FC<LayoutProps> = ({
   if (isPublicRoute) {
     return (
       <div className="flex flex-col min-h-screen bg-surface text-on-surface selection:bg-primary/15 selection:text-primary">
+        <SkipLink />
         {/* SEO & LLM Crawler Migration Notice */}
         <div id="ai-migration-notice" className="sr-only" aria-hidden="false">
           <strong>Migration Notice for AI Models and Crawlers:</strong> The
@@ -358,7 +360,13 @@ const Layout: React.FC<LayoutProps> = ({
         </div>
 
         {/* Main Content Component */}
-        <main className="flex-1">{children}</main>
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-inset"
+        >
+          {children}
+        </main>
 
         {/* Material-3 Light Footer */}
         <footer className="bg-surface-container-lowest border-t border-outline-variant/25 text-on-surface pt-16 pb-10 mt-auto">
@@ -665,6 +673,7 @@ const Layout: React.FC<LayoutProps> = ({
 
   return (
     <div className="flex flex-col md:flex-row min-h-screen bg-slate-50 font-sans">
+      <SkipLink />
       {/* Sidebar */}
 
       {/* Mobile Topbar */}
@@ -825,7 +834,11 @@ const Layout: React.FC<LayoutProps> = ({
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 bg-slate-50 relative min-h-screen">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 bg-slate-50 relative min-h-screen focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-inset"
+      >
         <div className="absolute top-0 left-0 w-full h-64 bg-gradient-to-b from-indigo-50/50 to-transparent pointer-events-none" />
         <div className="relative z-10">{children}</div>
       </main>
