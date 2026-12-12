@@ -91,6 +91,14 @@ class TestLowStockPartialIndex(unittest.TestCase):
             self.assertIn("idx_products_low_stock", plan, f"Expected idx_products_low_stock in plan: {plan}")
 
     def test_low_stock_queries_use_partial_index_and_match_results(self):
+        auth = app.AuthContext(
+            uid="test_smoke_client",
+            email="smoke@test.local",
+            role="client",
+            tenant_id=self.tenant_id,
+            status="active",
+            tier_version=5,
+        )
         with app.db() as conn:
             self._assert_uses_low_stock_index(conn)
             full_plan = self._explain_plan(
@@ -100,7 +108,7 @@ class TestLowStockPartialIndex(unittest.TestCase):
             )
             self.assertIn("idx_products_business", full_plan)
 
-            indexed_summary = app.summary(self.tenant_id)
+            indexed_summary = app.summary(self.tenant_id, auth=auth)
             indexed_cmd = app.interpret_command(conn, self.tenant_id, "low stock batao", None)
             indexed_reorders = CoreBrainEngine.detect_urgent_reorders(conn, self.tenant_id)
 
@@ -112,7 +120,7 @@ class TestLowStockPartialIndex(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 self._assert_uses_low_stock_index(conn)
 
-            unindexed_summary = app.summary(self.tenant_id)
+            unindexed_summary = app.summary(self.tenant_id, auth=auth)
             unindexed_cmd = app.interpret_command(conn, self.tenant_id, "low stock batao", None)
             unindexed_reorders = CoreBrainEngine.detect_urgent_reorders(conn, self.tenant_id)
 
