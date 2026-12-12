@@ -9,7 +9,7 @@
     "start": "node dist/index.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
-    "test": "tsx test/smoke.ts && tsx test/pipeline.test.ts && tsx test/ondc-munim.test.ts && tsx test/event-router.test.ts"
+    "test": "tsx test/smoke.ts && tsx test/pipeline.test.ts && tsx test/ondc-munim.test.ts && tsx test/event-router.test.ts && tsx test/openwa-bridge.test.ts"
   },
   "keywords": [
     "retail",

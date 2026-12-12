@@ -212,24 +212,64 @@ class TestCoreBrainSystem(unittest.TestCase):
     def test_03_voice_bookkeeping_and_supplier_arbitrage(self):
         """
         Tests:
-        1. Voice Bookkeeping: 'Mishra ji ne 5kg daal udhaar li' -> records udhaar debit & updates balance.
-        2. Voice Bookkeeping: 'Sharma ji ne 500 rupaye jama karwaye' -> records credit & reduces balance.
-        3. Supplier Arbitrage: Compares shop's cost prices with Mandi rates to find savings.
+        1. Voice Bookkeeping (Pure Parser + Proposal Staging + Approval):
+           - 'Mishra ji ne 500 rupaye udhaar li' -> stages debit proposal; approval updates balance.
+           - 'Mishra ji ne 200 rupaye jama kiye' -> stages credit proposal; approval reduces balance.
+        2. Supplier Arbitrage: Compares shop's cost prices with Mandi rates to find savings.
         """
-        # 1. Voice Udhaar Entry
-        res1 = VoiceBookkeepingParser.parse_speech_command(self.conn, self.biz_id, "Mishra ji ne 500 rupaye udhaar li")
+        from superintelligence import init_superintelligence_db, ProposalEngine, AuthContext
+        from core_brain import stage_voice_proposal
+
+        init_superintelligence_db(TEST_DB)
+        owner_id = "usr_owner_" + str(uuid.uuid4())[:8]
+        cust_id = "cst_mishra_" + str(uuid.uuid4())[:8]
+        ts = now_iso()
+        self.conn.execute(
+            "INSERT INTO users (id, business_id, display_name, role, created_at) VALUES(?,?,?,?,?)",
+            (owner_id, self.biz_id, "Owner Ji", "owner", ts)
+        )
+        self.conn.execute(
+            "INSERT INTO customers (id, business_id, name, current_balance, created_at, updated_at) VALUES(?,?,?,?,?,?)",
+            (cust_id, self.biz_id, "Mishra ji", 0.0, ts, ts)
+        )
         self.conn.commit()
-        self.assertEqual(res1["action"], "udhaar_recorded")
+        owner_ctx = AuthContext(user_id=owner_id, business_id=self.biz_id, role="owner")
+
+        # 1. Pure parser does not write to DB; stage_voice_proposal creates pending_approval
+        parsed1 = VoiceBookkeepingParser.parse_speech_command(self.conn, self.biz_id, "Mishra ji ne 500 rupaye udhaar li")
+        self.assertEqual(parsed1["status"], "parsed")
+        self.assertEqual(parsed1["entry_type"], "debit")
+        self.assertEqual(parsed1["amount"], 500.0)
+
+        res1 = stage_voice_proposal(self.conn, self.biz_id, owner_id, "Mishra ji ne 500 rupaye udhaar li")
+        self.conn.commit()
+        self.assertEqual(res1["status"], "pending_approval")
         self.assertIn("Mishra", res1["customer_name"])
         self.assertEqual(res1["amount"], 500.0)
-        self.assertEqual(res1["new_balance"], 500.0)
+        self.assertEqual(res1["projected_balance"], 500.0)
+
+        # Balance unchanged before approval
+        bal_before = self.conn.execute("SELECT current_balance FROM customers WHERE id=?", (cust_id,)).fetchone()["current_balance"]
+        self.assertEqual(bal_before, 0.0)
+
+        # Approve debit proposal
+        app1 = ProposalEngine.approve(self.conn, res1["proposal_id"], owner_ctx)
+        self.conn.commit()
+        self.assertTrue(app1["success"])
+        self.assertEqual(app1["execution_result"]["current_balance"], 500.0)
 
         # 2. Voice Jama Entry (Payment Received)
-        res2 = VoiceBookkeepingParser.parse_speech_command(self.conn, self.biz_id, "Mishra ji ne 200 rupaye jama kiye")
+        res2 = stage_voice_proposal(self.conn, self.biz_id, owner_id, "Mishra ji ne 200 rupaye jama kiye")
         self.conn.commit()
-        self.assertEqual(res2["action"], "payment_received")
+        self.assertEqual(res2["status"], "pending_approval")
+        self.assertEqual(res2["entry_type"], "credit")
         self.assertEqual(res2["amount"], 200.0)
-        self.assertEqual(res2["new_balance"], 300.0)
+        self.assertEqual(res2["projected_balance"], 300.0)
+
+        app2 = ProposalEngine.approve(self.conn, res2["proposal_id"], owner_ctx)
+        self.conn.commit()
+        self.assertTrue(app2["success"])
+        self.assertEqual(app2["execution_result"]["current_balance"], 300.0)
 
         # 3. Supplier Arbitrage Test
         # Add products with cost higher than Mandi rate

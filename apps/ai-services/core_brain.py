@@ -23,8 +23,14 @@ import urllib.parse
 import sqlite3
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any
-from fastapi import APIRouter, FastAPI, Request, HTTPException, UploadFile, File, Form, Depends
+from fastapi import APIRouter, FastAPI, Request, HTTPException, UploadFile, File, Form, Depends, Header
 from pydantic import BaseModel, Field
+from superintelligence import (
+    Guardrails,
+    SecurityPolicyException,
+    verify_token,
+    verify_shop_membership,
+)
 
 # ==============================================================================
 # 1. DATABASE SCHEMA & INITIALIZATION
@@ -480,136 +486,331 @@ class CsvImporter:
 
 class VoiceBookkeepingParser:
     """
-    Parses natural Hindi and Hinglish voice bookkeeping inputs without complex UI.
-    Handles:
-    - 'Mishra ji ne 5kg daal udhaar li' -> records udhaar debit, updates ledger & customer balance
-    - 'Sharma ji ne 500 rupaye jama karwaye' -> records credit payment, reduces udhaar balance
-    - 'Gupta ji ko 2 refined oil becha cash me' -> records cash sale in sales_log
+    Pure read-only parser for natural Hindi and Hinglish voice/text bookkeeping inputs.
+    Never executes SQL writes, never auto-creates customers or businesses, and never
+    fabricates fallback prices or amounts.
     """
+    _JAMA_PATTERN = re.compile(
+        r"([a-zA-Z\u0900-\u097F\s]+?)\s+(?:ne|ji\s+ne|ji|ka|ki)?\s*(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d+)?)\s*(?:rupaye|rs\.?|inr|₹)?\s*(?:jama|diye|paid|chukaaye)(?:\s+(?:kiye|kiya|karwaye|hain|hai))?",
+        re.IGNORECASE,
+    )
+    _UDHAAR_PATTERN = re.compile(
+        r"([a-zA-Z\u0900-\u097F\s]+?)\s+(?:ne|ji\s+ne|ji|ko|ka|ki)?\s*(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d+)?)\s*(kg|kilo|gram|liter|l|packet|pkt|unit|pcs|rupaye|rs\.?|inr|₹)?\s*([a-zA-Z\u0900-\u097F\s]*?)\s*(?:udhaar|udhari|udhaari|khata)\s*(?:li|liya|di|diya|le\s+gaye|likho|likh\s+do)?",
+        re.IGNORECASE,
+    )
+    _CURRENCY_UNITS = frozenset({"", "rupaye", "rs", "rs.", "inr", "₹"})
+
+    @staticmethod
+    def _lookup_customer(conn: sqlite3.Connection, business_id: str, raw_name: str) -> Dict[str, Any]:
+        cleaned = re.sub(r"\b(ji|ne|ko|ka|ki)\b", "", raw_name, flags=re.IGNORECASE).strip()
+        if not cleaned:
+            return {"status": "missing"}
+        rows = conn.execute(
+            "SELECT id, name, current_balance FROM customers WHERE business_id=?",
+            (business_id,),
+        ).fetchall()
+        q = cleaned.lower()
+        exact = [
+            r for r in rows
+            if r["name"].lower() == q or re.sub(r"\s+ji$", "", r["name"].lower()).strip() == q
+        ]
+        if len(exact) == 1:
+            return {"status": "found", "customer": dict(exact[0])}
+        if len(exact) > 1:
+            return {"status": "ambiguous", "candidates": [r["name"] for r in exact]}
+
+        matches = [r for r in rows if q in r["name"].lower()]
+        if len(matches) == 1:
+            return {"status": "found", "customer": dict(matches[0])}
+        if len(matches) > 1:
+            return {"status": "ambiguous", "candidates": [r["name"] for r in matches]}
+        return {"status": "missing", "query": cleaned.title()}
+
+    @staticmethod
+    def _lookup_product_price(conn: sqlite3.Connection, business_id: str, item_cand: str) -> Dict[str, Any]:
+        cleaned_item = item_cand.strip()
+        if not cleaned_item:
+            return {"status": "missing"}
+        rows = conn.execute(
+            "SELECT id, name, selling_price FROM products WHERE business_id=? AND LOWER(name) LIKE ?",
+            (business_id, f"%{cleaned_item.lower()}%"),
+        ).fetchall()
+        priced = [dict(r) for r in rows if r["selling_price"] is not None and float(r["selling_price"]) > 0]
+        if not priced:
+            return {"status": "missing", "item": cleaned_item}
+        if len(priced) == 1:
+            return {"status": "found", "product": priced[0]}
+        # Check exact name match before treating as ambiguous
+        exact = [p for p in priced if p["name"].lower() == cleaned_item.lower()]
+        if len(exact) == 1:
+            return {"status": "found", "product": exact[0]}
+        distinct_prices = {float(p["selling_price"]) for p in priced}
+        if len(distinct_prices) == 1:
+            return {"status": "found", "product": priced[0]}
+        return {"status": "ambiguous", "candidates": [p["name"] for p in priced]}
+
     @staticmethod
     def parse_speech_command(conn: sqlite3.Connection, business_id: str, voice_text: str) -> Dict[str, Any]:
-        text = voice_text.strip()
+        text = (voice_text or "").strip()
+        Guardrails.check_prompt_injection(text)
+
+        if not text:
+            return {
+                "status": "clarification_needed",
+                "action": "clarification_needed",
+                "reason": "empty_input",
+                "reply": "Kripya khata command dein, jaise 'Mishra ji ne 500 rupaye udhaar li' ya 'Sharma ji ne 500 jama kiye'.",
+            }
+
+        if Guardrails.check_ambiguous_amount(text):
+            return {
+                "status": "clarification_needed",
+                "action": "clarification_needed",
+                "reason": "ambiguous_amount",
+                "reply": "Kripya nishchit rashi (exact rupee amount) batayein. Udaharan: 'Mishra ji ne 500 rupaye udhaar li'.",
+            }
+
         low = text.lower()
-        now_ts = now_iso()
 
-        # Ensure business exists to satisfy foreign key constraints
-        biz = conn.execute("SELECT id FROM businesses WHERE id=?", (business_id,)).fetchone()
-        if not biz:
-            conn.execute(
-                "INSERT OR IGNORE INTO businesses (id, name, kind, currency, created_at) VALUES (?, ?, ?, ?, ?)",
-                (business_id, f"Store {business_id}", "retail", "INR", now_ts)
-            )
-
-        # Check for Jama / Payment received
-        # e.g., "Sharma ji ne 500 rupaye diye/jama kiye"
-        m_jama = re.search(r"([a-zA-Z\u0900-\u097F\s]+?)\s+(?:ne|ji\s+ne)\s+(\d+(?:\.\d+)?)\s*(?:rupaye|rs|inr)?\s*(?:jama|diye|paid|chukaaye)", low)
+        # 1. Check for Jama / Payment received (credit)
+        m_jama = VoiceBookkeepingParser._JAMA_PATTERN.search(low)
         if m_jama:
-            raw_name = m_jama.group(1).replace("ji", "").strip().title()
-            amount = float(m_jama.group(2))
+            raw_name = m_jama.group(1)
+            amount = round(float(m_jama.group(2)), 2)
+            if amount <= 0:
+                return {
+                    "status": "clarification_needed",
+                    "action": "clarification_needed",
+                    "reason": "invalid_amount",
+                    "reply": "Rashi ₹0 se adhik honi chahiye. Kripya sahi rupee amount batayein.",
+                }
 
-            cust = conn.execute("SELECT * FROM customers WHERE business_id=? AND name LIKE ?", (business_id, f"%{raw_name}%")).fetchone()
-            if not cust:
-                # Create customer on the fly
-                cust_id = "cst_" + str(uuid.uuid4())
-                conn.execute(
-                    "INSERT INTO customers (id, business_id, name, current_balance, created_at, updated_at) VALUES(?,?,?,?,?,?)",
-                    (cust_id, business_id, f"{raw_name} ji", 0.0, now_ts, now_ts)
-                )
-                curr_balance = 0.0
-                cust_name = f"{raw_name} ji"
-            else:
-                cust_id = cust["id"]
-                curr_balance = cust["current_balance"]
-                cust_name = cust["name"]
+            cust_lookup = VoiceBookkeepingParser._lookup_customer(conn, business_id, raw_name)
+            if cust_lookup["status"] == "missing":
+                q_name = cust_lookup.get("query") or raw_name.strip().title()
+                return {
+                    "status": "clarification_needed",
+                    "action": "clarification_needed",
+                    "reason": "customer_not_found",
+                    "customer_query": q_name,
+                    "reply": f"Grahak '{q_name}' records mein nahi mila. Pehle customer add/confirm karein ya sahi naam batayein.",
+                }
+            if cust_lookup["status"] == "ambiguous":
+                return {
+                    "status": "clarification_needed",
+                    "action": "clarification_needed",
+                    "reason": "ambiguous_customer",
+                    "candidates": cust_lookup["candidates"],
+                    "reply": f"Ek se zyada grahak mile: {', '.join(cust_lookup['candidates'])}. Kripya poora naam batayein.",
+                }
 
-            new_balance = round(curr_balance - amount, 2)
-            conn.execute("UPDATE customers SET current_balance=?, updated_at=? WHERE id=?", (new_balance, now_ts, cust_id))
-
-            # Record in ledger_entries
-            conn.execute(
-                """
-                INSERT INTO ledger_entries (id, business_id, customer_id, entry_type, amount, notes, created_at, created_by)
-                VALUES(?,?,?,?,?,?,?,?)
-                """,
-                (str(uuid.uuid4()), business_id, cust_id, "credit", amount, f"Voice Bookkeeping: {text}", now_ts, "voice_agent")
-            )
-
+            cust = cust_lookup["customer"]
+            curr_balance = round(float(cust["current_balance"]), 2)
+            projected_balance = round(curr_balance - amount, 2)
             return {
+                "status": "parsed",
                 "action": "payment_received",
-                "customer_name": cust_name,
+                "entry_type": "credit",
+                "customer_id": cust["id"],
+                "customer_name": cust["name"],
+                "current_balance": curr_balance,
+                "projected_balance": projected_balance,
                 "amount": amount,
-                "new_balance": new_balance,
-                "reply": f"✅ {cust_name} ne ₹{amount:g} jama karwaye. Naya baaki balance: ₹{new_balance:g}"
+                "item_recorded": None,
+                "sales_log_entry": None,
+                "notes": f"Voice Bookkeeping: {text}",
+                "reply": (
+                    f"Prastav tayyar hai: {cust['name']} ne ₹{amount:g} jama karwaye. "
+                    f"Vartaman balance: ₹{curr_balance:g} -> Anumanit naya balance: ₹{projected_balance:g}. "
+                    f"Approval ke baad hi khata update hoga."
+                ),
             }
 
-        # Check for Udhaar / Credit taken
-        # e.g., "Mishra ji ne 5kg daal udhaar li" or "Verma ji 400 rupaye udhaar le gaye"
-        m_udhaar = re.search(r"([a-zA-Z\u0900-\u097F\s]+?)\s+(?:ne|ji\s+ne)?\s*(\d+(?:\.\d+)?)\s*(kg|kilo|gram|liter|l|packet|pkt|unit|pcs|rupaye|rs)?\s*([a-zA-Z\u0900-\u097F\s]*?)\s*(?:udhaar|udhari|khata)\s*(?:li|liya|di|diya|le gaye)?", low)
-        if m_udhaar or "udhaar" in low or "udhari" in low:
-            name_cand = (m_udhaar.group(1) if m_udhaar else low.split("udhaar")[0]).replace("ji", "").replace("ne", "").strip().title()
-            num_val = float(m_udhaar.group(2)) if (m_udhaar and m_udhaar.group(2)) else 100.0
-            unit_or_rs = (m_udhaar.group(3) or "").strip() if m_udhaar else ""
-            item_cand = (m_udhaar.group(4) or "").strip() if m_udhaar else "Kirana Samaagri"
+        # 2. Check for Udhaar / Credit taken (debit)
+        m_udhaar = VoiceBookkeepingParser._UDHAAR_PATTERN.search(low)
+        if m_udhaar:
+            raw_name = m_udhaar.group(1)
+            num_val = float(m_udhaar.group(2))
+            unit_or_rs = (m_udhaar.group(3) or "").strip().lower()
+            item_cand = (m_udhaar.group(4) or "").strip()
 
-            # Determine if amount or quantity
-            if unit_or_rs in ("rupaye", "rs", "inr") or not unit_or_rs:
-                amount = num_val
-                item_desc = item_cand or "Kirana Item"
+            if num_val <= 0:
+                return {
+                    "status": "clarification_needed",
+                    "action": "clarification_needed",
+                    "reason": "invalid_amount",
+                    "reply": "Rashi ya matra 0 se adhik honi chahiye. Kripya sahi rakam batayein.",
+                }
+
+            if unit_or_rs in VoiceBookkeepingParser._CURRENCY_UNITS:
+                amount = round(num_val, 2)
+                item_desc = item_cand or None
             else:
-                item_desc = f"{num_val:g} {unit_or_rs} {item_cand}".strip()
-                # Estimate amount if item given
-                prod = conn.execute("SELECT selling_price FROM products WHERE business_id=? AND name LIKE ?", (business_id, f"%{item_cand}%")).fetchone()
-                unit_price = prod["selling_price"] if prod and prod["selling_price"] else 50.0
+                if not item_cand:
+                    return {
+                        "status": "clarification_needed",
+                        "action": "clarification_needed",
+                        "reason": "missing_item",
+                        "reply": "Kripya item ka naam ya seedha rupee amount batayein. Koi anumanit rate nahi lagaya gaya hai.",
+                    }
+                prod_lookup = VoiceBookkeepingParser._lookup_product_price(conn, business_id, item_cand)
+                if prod_lookup["status"] == "missing":
+                    return {
+                        "status": "clarification_needed",
+                        "action": "clarification_needed",
+                        "reason": "unpriced_or_missing_item",
+                        "item_query": item_cand,
+                        "reply": (
+                            f"Item '{item_cand}' catalog mein nahi mila ya uska selling price set nahi hai. "
+                            f"Kripya exact rupee amount batayein ya product catalog mein price add karein."
+                        ),
+                    }
+                if prod_lookup["status"] == "ambiguous":
+                    return {
+                        "status": "clarification_needed",
+                        "action": "clarification_needed",
+                        "reason": "ambiguous_item",
+                        "candidates": prod_lookup["candidates"],
+                        "reply": f"Ek se zyada products mile: {', '.join(prod_lookup['candidates'])}. Kripya exact product ya rupee amount batayein.",
+                    }
+                prod = prod_lookup["product"]
+                unit_price = float(prod["selling_price"])
                 amount = round(num_val * unit_price, 2)
+                item_desc = f"{num_val:g} {unit_or_rs} {prod['name']}".strip()
 
-            cust = conn.execute("SELECT * FROM customers WHERE business_id=? AND name LIKE ?", (business_id, f"%{name_cand}%")).fetchone()
-            if not cust:
-                cust_id = "cst_" + str(uuid.uuid4())
-                conn.execute(
-                    "INSERT INTO customers (id, business_id, name, current_balance, created_at, updated_at) VALUES(?,?,?,?,?,?)",
-                    (cust_id, business_id, f"{name_cand} ji", 0.0, now_ts, now_ts)
-                )
-                curr_balance = 0.0
-                cust_name = f"{name_cand} ji"
-            else:
-                cust_id = cust["id"]
-                curr_balance = cust["current_balance"]
-                cust_name = cust["name"]
+            cust_lookup = VoiceBookkeepingParser._lookup_customer(conn, business_id, raw_name)
+            if cust_lookup["status"] == "missing":
+                q_name = cust_lookup.get("query") or raw_name.strip().title()
+                return {
+                    "status": "clarification_needed",
+                    "action": "clarification_needed",
+                    "reason": "customer_not_found",
+                    "customer_query": q_name,
+                    "reply": f"Grahak '{q_name}' records mein nahi mila. Pehle customer add/confirm karein ya sahi naam batayein.",
+                }
+            if cust_lookup["status"] == "ambiguous":
+                return {
+                    "status": "clarification_needed",
+                    "action": "clarification_needed",
+                    "reason": "ambiguous_customer",
+                    "candidates": cust_lookup["candidates"],
+                    "reply": f"Ek se zyada grahak mile: {', '.join(cust_lookup['candidates'])}. Kripya poora naam batayein.",
+                }
 
-            new_balance = round(curr_balance + amount, 2)
-            conn.execute("UPDATE customers SET current_balance=?, updated_at=? WHERE id=?", (new_balance, now_ts, cust_id))
-
-            # Record in ledger_entries & sales_log
-            conn.execute(
-                """
-                INSERT INTO ledger_entries (id, business_id, customer_id, entry_type, amount, notes, created_at, created_by)
-                VALUES(?,?,?,?,?,?,?,?)
-                """,
-                (str(uuid.uuid4()), business_id, cust_id, "debit", amount, f"Voice Udhaar: {text}", now_ts, "voice_agent")
-            )
-
-            conn.execute(
-                """
-                INSERT INTO sales_log (id, business_id, customer_id, customer_name, items_json, total_amount, payment_mode, sale_date, created_at)
-                VALUES(?,?,?,?,?,?,?,?,?)
-                """,
-                (str(uuid.uuid4()), business_id, cust_id, cust_name, json.dumps([{"item": item_desc, "amount": amount}]), amount, "udhaar", now_ts[:10], now_ts)
-            )
-
+            cust = cust_lookup["customer"]
+            curr_balance = round(float(cust["current_balance"]), 2)
+            projected_balance = round(curr_balance + amount, 2)
+            sales_log_entry = {
+                "customer_id": cust["id"],
+                "customer_name": cust["name"],
+                "items": [{"item": item_desc, "amount": amount}] if item_desc else [],
+                "total_amount": amount,
+                "payment_mode": "udhaar",
+            }
+            item_label = f"{item_desc} (₹{amount:g})" if item_desc else f"₹{amount:g}"
             return {
-                "action": "udhaar_recorded",
-                "customer_name": cust_name,
-                "item_recorded": item_desc,
+                "status": "parsed",
+                "action": "udhaar_candidate",
+                "entry_type": "debit",
+                "customer_id": cust["id"],
+                "customer_name": cust["name"],
+                "current_balance": curr_balance,
+                "projected_balance": projected_balance,
                 "amount": amount,
-                "new_balance": new_balance,
-                "reply": f"✅ {cust_name} ke khate me {item_desc} (₹{amount:g}) udhaar darj ho gayi hai. Naya udhaar baaki: ₹{new_balance:g}"
+                "item_recorded": item_desc,
+                "sales_log_entry": sales_log_entry,
+                "notes": f"Voice Udhaar: {text}",
+                "reply": (
+                    f"Prastav tayyar hai: {cust['name']} ke khate me {item_label} udhaar darj karne ke liye approval chahiye. "
+                    f"Vartaman balance: ₹{curr_balance:g} -> Anumanit naya balance: ₹{projected_balance:g}."
+                ),
             }
 
-        # Fallback cash sale
+        # 3. Incomplete udhaar/jama mention without amount or unrecognized command
+        if any(k in low for k in ("udhaar", "udhari", "udhaari", "jama", "khata")):
+            return {
+                "status": "clarification_needed",
+                "action": "clarification_needed",
+                "reason": "missing_amount",
+                "reply": (
+                    "Rakam (exact rupee amount) ya catalog item ki matra spasht nahi hai. "
+                    "Kripya 'Mishra ji ne 500 rupaye udhaar li' ya 'Mishra ji ne 5kg daal udhaar li' jaisa poora command dein."
+                ),
+            }
+
         return {
-            "action": "general_voice_noted",
-            "reply": f"Command darj kar liya gaya hai: '{text}'. Kripya 'Mishra ji ne 5kg daal udhaar li' ya 'Sharma ji ne 500 jama kiye' bolein."
+            "status": "clarification_needed",
+            "action": "clarification_needed",
+            "reason": "unrecognized_command",
+            "reply": (
+                f"Command samajh nahi aaya: '{text}'. "
+                f"Kripya 'Mishra ji ne 5kg daal udhaar li' ya 'Sharma ji ne 500 jama kiye' bolein."
+            ),
         }
+
+
+def stage_voice_proposal(
+    conn: sqlite3.Connection,
+    business_id: str,
+    actor_id: str,
+    voice_text: str,
+) -> Dict[str, Any]:
+    """
+    Runs guardrails and VoiceBookkeepingParser, then stages a pending_approval proposal
+    in `proposals` with a 1-hour expiry. Never mutates customers, ledger_entries, or sales_log.
+    """
+    parsed = VoiceBookkeepingParser.parse_speech_command(conn, business_id, voice_text)
+    if parsed.get("status") != "parsed":
+        return parsed
+
+    proposal_id = "prop_" + str(uuid.uuid4())
+    ts = now_iso()
+    expires_at = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    entry_type = parsed["entry_type"]
+    payload = {
+        "action": "record_ledger_entry",
+        "customer_id": parsed["customer_id"],
+        "customer_name": parsed["customer_name"],
+        "entry_type": entry_type,
+        "amount": parsed["amount"],
+        "notes": parsed["notes"],
+        "item_recorded": parsed.get("item_recorded"),
+        "sales_log_entry": parsed.get("sales_log_entry"),
+    }
+
+    conn.execute(
+        "INSERT INTO proposals (id, business_id, actor_id, action_type, payload_json, status, expires_at, created_at, resolved_at, resolved_by) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?)",
+        (
+            proposal_id,
+            business_id,
+            actor_id,
+            f"ledger.{entry_type}",
+            json.dumps(payload, ensure_ascii=False),
+            "pending_approval",
+            expires_at,
+            ts,
+            None,
+            None,
+        ),
+    )
+
+    return {
+        "status": "pending_approval",
+        "type": "proposal_created",
+        "action": parsed["action"],
+        "proposal_id": proposal_id,
+        "requires_approval": True,
+        "entry_type": entry_type,
+        "customer_id": parsed["customer_id"],
+        "customer_name": parsed["customer_name"],
+        "item_recorded": parsed.get("item_recorded"),
+        "amount": parsed["amount"],
+        "current_balance": parsed["current_balance"],
+        "projected_balance": parsed["projected_balance"],
+        "expires_at": expires_at,
+        "reply": f"{parsed['reply']} (Proposal ID: {proposal_id})",
+    }
 
 
 class SupplierRateAnalyzer:
@@ -810,15 +1011,26 @@ async def upload_csv(business_id: str, file: UploadFile = File(...), conn: sqlit
 
 
 @router.post("/voice-bookkeeping/{business_id}")
-def voice_bookkeeping(business_id: str, body: VoiceInput, conn: sqlite3.Connection = Depends(get_db_conn)):
+def voice_bookkeeping(
+    business_id: str,
+    body: VoiceInput,
+    authorization: Optional[str] = Header(default=None),
+    conn: sqlite3.Connection = Depends(get_db_conn),
+):
     """
-    Phase 3: Voice Bookkeeping.
-    Takes voice transcript (e.g. 'Mishra ji ne 5kg daal udhaar li')
-    and updates customers, ledger_entries, and sales_log.
+    Phase 3: Voice Bookkeeping (Human-in-the-loop Proposal Staging).
+    Authenticates caller, verifies shop membership, parses Hinglish transcript
+    without fallback amounts, and stages a pending_approval proposal in `proposals`.
     """
-    result = VoiceBookkeepingParser.parse_speech_command(conn, business_id, body.voice_text)
-    conn.commit()
-    return result
+    try:
+        auth_ctx = verify_token(conn, authorization)
+        target_shop = verify_shop_membership(conn, auth_ctx, business_id)
+        result = stage_voice_proposal(conn, target_shop, auth_ctx.user_id, body.voice_text)
+        if result.get("status") == "pending_approval":
+            conn.commit()
+        return result
+    except SecurityPolicyException as spe:
+        raise HTTPException(status_code=spe.code, detail=spe.message)
 
 
 @router.get("/supplier-arbitrage/{business_id}")

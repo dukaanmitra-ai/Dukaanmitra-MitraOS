@@ -1,4 +1,4 @@
-﻿"""
+"""
 DukaanMitra Superintelligence � Shared AI Brain & Secure Business Backend
 Implements:
 1. Shared AI Brain: Intent Detection, Context Loading, Multilingual Parsing (Hindi, Hinglish, English), Guardrails.
@@ -58,6 +58,21 @@ def init_superintelligence_db(db_path: str):
         CREATE TABLE IF NOT EXISTS auth_tokens(
           token TEXT PRIMARY KEY, user_id TEXT NOT NULL, business_id TEXT NOT NULL,
           role TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL,
+          FOREIGN KEY(business_id) REFERENCES businesses(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS sales_log(
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          customer_id TEXT,
+          customer_name TEXT NOT NULL,
+          customer_phone TEXT,
+          items_json TEXT NOT NULL DEFAULT '[]',
+          total_amount REAL NOT NULL,
+          payment_mode TEXT NOT NULL DEFAULT 'cash',
+          sale_date TEXT NOT NULL,
+          notes TEXT,
+          created_at TEXT NOT NULL,
           FOREIGN KEY(business_id) REFERENCES businesses(id)
         );
         """)
@@ -395,16 +410,51 @@ class ProposalEngine:
         # Execute write through DatabaseWriteGateway
         payload = json.loads(p["payload_json"])
         if payload.get("action") == "record_ledger_entry":
+            entry_type = payload.get("entry_type")
+            if entry_type not in ("debit", "credit"):
+                raise SecurityPolicyException(400, f"Invalid ledger entry_type '{entry_type}' in proposal payload")
+
             result = DatabaseWriteGateway.record_ledger_entry(
                 conn=conn,
                 business_id=p["business_id"],
                 customer_id=payload["customer_id"],
-                entry_type=payload["entry_type"],
+                entry_type=entry_type,
                 amount=payload["amount"],
                 notes=payload.get("notes", "Approved via proposal"),
                 actor_id=approver_ctx.user_id,
                 idempotency_key=f"prop_{proposal_id}"
             )
+
+            sales_log_entry = payload.get("sales_log_entry")
+            if sales_log_entry and not result.get("idempotent_replay", False):
+                sale_ts = utc_now()
+                sale_id = "sale_" + str(uuid.uuid4())
+                items = sales_log_entry.get("items") or []
+                payment_mode = sales_log_entry.get("payment_mode") or ("udhaar" if entry_type == "debit" else "cash")
+                sale_date = sales_log_entry.get("sale_date") or sale_ts[:10]
+                customer_name = sales_log_entry.get("customer_name") or payload.get("customer_name") or ""
+                total_amount = float(sales_log_entry.get("total_amount", payload["amount"]))
+                conn.execute(
+                    """
+                    INSERT INTO sales_log (id, business_id, customer_id, customer_name, customer_phone, items_json, total_amount, payment_mode, sale_date, notes, created_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                    """,
+                    (
+                        sale_id,
+                        p["business_id"],
+                        payload["customer_id"],
+                        customer_name,
+                        sales_log_entry.get("customer_phone"),
+                        json.dumps(items, ensure_ascii=False),
+                        total_amount,
+                        payment_mode,
+                        sale_date,
+                        payload.get("notes", "Approved via proposal"),
+                        sale_ts,
+                    )
+                )
+                result["sales_log_id"] = sale_id
+
             return {
                 "success": True,
                 "proposal_id": proposal_id,

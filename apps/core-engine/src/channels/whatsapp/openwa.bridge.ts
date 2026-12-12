@@ -29,19 +29,25 @@ export class OpenWABridge {
   private prisma: PrismaClient;
   private eventRouter: EventRouter;
   private defaultSession: string;
+  private aiServicesToken: string;
+  private defaultBusinessId: string;
 
   constructor(
     prisma: PrismaClient,
     eventRouter: EventRouter,
     openWaUrl: string = process.env.OPENWA_URL || 'http://localhost:2785',
     aiServicesUrl: string = process.env.AI_SERVICES_URL || 'http://localhost:8000',
-    defaultSession: string = 'default'
+    defaultSession: string = 'default',
+    aiServicesToken: string = process.env.AI_SERVICES_TOKEN || '',
+    defaultBusinessId: string = process.env.DEFAULT_BUSINESS_ID || ''
   ) {
     this.prisma = prisma;
     this.eventRouter = eventRouter;
     this.openWaUrl = openWaUrl;
     this.aiServicesUrl = aiServicesUrl;
     this.defaultSession = defaultSession;
+    this.aiServicesToken = aiServicesToken;
+    this.defaultBusinessId = defaultBusinessId;
   }
 
   /**
@@ -150,51 +156,82 @@ export class OpenWABridge {
       return { handled: true, reply: catalogReply };
     }
 
-    // 2. Kirana Khata / Udhar entry (e.g., "Rahul 500 chini")
-    const khataMatch = text.match(/^([a-zA-Z]+)\s+(\d+)\s*(.*)$/);
-    if (khataMatch && (lower.includes('udhar') || lower.includes('jama') || khataMatch[1].length > 2)) {
-      const person = khataMatch[1];
-      const amount = parseFloat(khataMatch[2]);
-      const note = khataMatch[3] || 'General items';
+    // 2. Kirana Khata / Udhar / Jama entry (e.g., "Rahul 500 chini", "Mishra ji ne 500 rupaye udhaar li")
+    const khataMatch = text.match(/^([a-zA-Z]+)\s+(\d+(?:\.\d+)?)\s*(.*)$/);
+    const isKhataCommand =
+      lower.includes('udhar') ||
+      lower.includes('udhaar') ||
+      lower.includes('udhari') ||
+      lower.includes('jama') ||
+      (khataMatch !== null && khataMatch[1].length > 2);
 
-      const khataReply = `✅ *Khata Entry Recorded!*\n\n` +
-        `👤 Customer: *${person}*\n` +
-        `💰 Amount: *₹${amount}*\n` +
-        `📝 Note: ${note}\n` +
-        `🕒 Date: ${new Date().toLocaleDateString('en-IN')}\n\n` +
-        `Digital receipt & payment link generated automatically.`;
-
-      await this.sendText(fromPhone, khataReply, session);
-      return { handled: true, reply: khataReply };
-    }
-
-    // 3. Query AI Services NLP engine for natural language order extraction
-    try {
-      const aiRes = await axios.post(`${this.aiServicesUrl}/api/v1/interpret`, {
-        command: text,
-        context: { phone: fromPhone, channel: 'WHATSAPP_OPENWA' },
-      });
-
-      const parsed = aiRes.data;
-      if (parsed?.action === 'CREATE_ORDER' || parsed?.items?.length > 0) {
-        const itemsList = (parsed.items || [])
-          .map((it: any) => `• ${it.name} x ${it.quantity} (₹${it.price || '--'})`)
-          .join('\n');
-
-        const total = parsed.total || (parsed.items || []).reduce((acc: number, it: any) => acc + (it.price || 0) * (it.quantity || 1), 0);
-
-        const orderReply = `🛒 *Namaste ${customerName}! Order Draft Ban Gaya Hai:*\n\n` +
-          `${itemsList}\n\n` +
-          `💵 *Total Amount:* ₹${total}\n` +
-          `📍 *Delivery Mode:* Mowglai Hyperlocal Express (30 mins)\n\n` +
-          `*Order confirm karne ke liye reply karein:* "YES" ya UPI link se pay karein:\n` +
-          `🔗 https://dukaanmitra.in/pay?order=DM-${Date.now().toString().slice(-6)}`;
-
-        await this.sendText(fromPhone, orderReply, session);
-        return { handled: true, reply: orderReply };
+    if (isKhataCommand) {
+      if (!this.aiServicesToken || !this.defaultBusinessId) {
+        const unconfiguredReply =
+          `⚠️ *Khata Proposal Service Unavailable*\n\n` +
+          `Khata staging authentication ya business ID configure nahi hai. Koi bhi khata entry save nahi hui hai.`;
+        await this.sendText(fromPhone, unconfiguredReply, session);
+        return { handled: true, reply: unconfiguredReply };
       }
-    } catch (err) {
-      // Fallback response if AI service is offline
+
+      let voiceText = text;
+      if (
+        khataMatch &&
+        !lower.includes('udhar') &&
+        !lower.includes('udhaar') &&
+        !lower.includes('udhari') &&
+        !lower.includes('jama')
+      ) {
+        const person = khataMatch[1];
+        const amount = khataMatch[2];
+        const note = (khataMatch[3] || '').trim();
+        voiceText = note
+          ? `${person} ne ${amount} rupaye ${note} udhaar li`
+          : `${person} ne ${amount} rupaye udhaar li`;
+      }
+
+      try {
+        const stageRes = await axios.post(
+          `${this.aiServicesUrl}/api/v1/core-brain/voice-bookkeeping/${encodeURIComponent(this.defaultBusinessId)}`,
+          { voice_text: voiceText },
+          {
+            headers: {
+              Authorization: `Bearer ${this.aiServicesToken}`,
+              'Content-Type': 'application/json',
+            },
+          }
+        );
+
+        const data = stageRes.data || {};
+        if (data.status === 'pending_approval' && data.proposal_id) {
+          const entryLabel = data.entry_type === 'credit' ? 'Jama (Payment)' : 'Udhaar (Credit)';
+          const proposalReply =
+            `📝 *Khata Proposal Ready for Approval*\n\n` +
+            `🆔 Proposal ID: *${data.proposal_id}*\n` +
+            `👤 Customer: *${data.customer_name}*\n` +
+            `📋 Type: *${entryLabel}*\n` +
+            `💰 Amount: *₹${data.amount}*\n` +
+            `📊 Balance: ₹${data.current_balance} → ₹${data.projected_balance}\n\n` +
+            `⚠️ Abhi khate mein save nahi hua hai.\n` +
+            `Kripya dashboard/API se is proposal ko *Approve* ya *Reject* karein.`;
+
+          await this.sendText(fromPhone, proposalReply, session);
+          return { handled: true, reply: proposalReply };
+        }
+
+        const clarificationReply =
+          data.reply ||
+          `❓ Khata entry samajh nahi aayi ya jankari adhoori hai. Kripya sahi grahak naam aur exact rakam batayein. Koi entry save nahi hui hai.`;
+        await this.sendText(fromPhone, clarificationReply, session);
+        return { handled: true, reply: clarificationReply };
+      } catch (err: any) {
+        console.error(`[OpenWABridge] Failed to stage khata proposal:`, err?.message || err);
+        const errorReply =
+          `⚠️ *Khata Service Unavailable*\n\n` +
+          `Is samay khata proposal create nahi ho saka. Koi bhi khata entry record nahi hui hai. Kripya thodi der baad dubara koshish karein.`;
+        await this.sendText(fromPhone, errorReply, session);
+        return { handled: true, reply: errorReply };
+      }
     }
 
     // Default friendly assistant fallback
@@ -202,70 +239,43 @@ export class OpenWABridge {
       `Main aapka *DukaanMitra AI Assistant* hoon.\n\n` +
       `Aap yahan se seedhe shopping ya dukaan manage kar sakte hain:\n` +
       `• *Catalog dekhne ke liye:* "catalog" likhein\n` +
-      `• *Order dene ke liye:* Bolkar (Voice Note) ya Likhkar bhejein\n` +
-      `• *Parchi / Bill upload karne ke liye:* Photo bhejein\n` +
-      `• *Khata likhne ke liye:* "Rahul 500 chini" likhein`;
+      `• *Khata proposal banane ke liye:* "Rahul 500 chini" ya "Mishra ji ne 500 rupaye udhaar li" likhein`;
 
     await this.sendText(fromPhone, defaultReply, session);
     return { handled: true, reply: defaultReply };
   }
 
   /**
-   * Handle Voice Note Order (Whisper STT via AI Services)
+   * Handle Voice Note Order (Speech-to-Text not configured on this bridge)
    */
   private async handleVoiceOrder(
     fromPhone: string,
-    customerName: string,
-    mediaUrl?: string,
+    _customerName: string,
+    _mediaUrl?: string,
     session?: string
   ): Promise<{ handled: boolean; reply?: string }> {
-    await this.sendText(fromPhone, `🎙️ *Voice Note Received!* AI Munim aapka order sun kar process kar raha hai...`, session);
-
-    try {
-      let transcribedText = '2 packet doodh aur 1 kg cheeni'; // fallback demo
-      if (mediaUrl) {
-        const sttRes = await axios.post(`${this.aiServicesUrl}/api/v1/voice/transcribe`, {
-          media_url: mediaUrl,
-          language: 'hi',
-        });
-        transcribedText = sttRes.data?.text || transcribedText;
-      }
-
-      return await this.handleTextCommerce(fromPhone, customerName, transcribedText, session || this.defaultSession);
-    } catch (err) {
-      const fallback = `✅ Aapka voice order record ho gaya hai. Dukaandar jald hi confirm karenge.`;
-      await this.sendText(fromPhone, fallback, session);
-      return { handled: true, reply: fallback };
-    }
+    const unsupportedReply =
+      `🎙️ *Voice Transcription Currently Unavailable*\n\n` +
+      `Is samay voice note transcription configure nahi hai, isliye koi order ya khata entry record nahi hui hai.\n` +
+      `Kripya apna sandesh text mein bhejein (udaharan: "Mishra ji ne 500 rupaye udhaar li").`;
+    await this.sendText(fromPhone, unsupportedReply, session);
+    return { handled: true, reply: unsupportedReply };
   }
 
   /**
-   * Handle Photo Bill / Handwritten Slip (OCR via AI Services)
+   * Handle Photo Bill / Handwritten Slip (Bill OCR not configured on this bridge)
    */
   private async handleImageBill(
     fromPhone: string,
-    customerName: string,
-    mediaUrl?: string,
+    _customerName: string,
+    _mediaUrl?: string,
     session?: string
   ): Promise<{ handled: boolean; reply?: string }> {
-    await this.sendText(fromPhone, `📸 *Parchi / Bill Photo Received!* AI Vision se items scan ho rahe hain...`, session);
-
-    try {
-      const ocrRes = await axios.post(`${this.aiServicesUrl}/api/v1/ocr/parse-bill`, {
-        image_url: mediaUrl,
-      });
-
-      const items = ocrRes.data?.items || ['Item 1 - ₹50', 'Item 2 - ₹120'];
-      const billReply = `🧾 *Digitized Bill Summary:*\n\n` +
-        items.map((i: any) => `• ${typeof i === 'string' ? i : `${i.name} - ₹${i.price}`}`).join('\n') +
-        `\n\n✅ *Khata and Inventory updated automatically!*`;
-
-      await this.sendText(fromPhone, billReply, session);
-      return { handled: true, reply: billReply };
-    } catch (err) {
-      const fallback = `📸 Bill save ho gaya hai aur merchant ledger me add ho gaya hai.`;
-      await this.sendText(fromPhone, fallback, session);
-      return { handled: true, reply: fallback };
-    }
+    const unsupportedReply =
+      `📸 *Bill Photo OCR Currently Unavailable*\n\n` +
+      `Is samay bill/parchi photo OCR configure nahi hai, isliye khata ya inventory mein koi badlav nahi hua hai.\n` +
+      `Kripya khata entry text mein bhejein ya dashboard se darj karein.`;
+    await this.sendText(fromPhone, unsupportedReply, session);
+    return { handled: true, reply: unsupportedReply };
   }
 }

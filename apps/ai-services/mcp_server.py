@@ -340,6 +340,20 @@ MCP_TOOL_DEFINITIONS = [
             },
         },
     },
+    {
+        "name": "record_voice_transaction",
+        "description": "Stages a Hindi/Hinglish voice or text khata bookkeeping command as a pending proposal requiring owner/manager approval. Never commits ledger writes directly.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "voice_text": {
+                    "type": "string",
+                    "description": "Hindi or Hinglish natural speech bookkeeping command",
+                }
+            },
+            "required": ["voice_text"],
+        },
+    },
 ]
 
 
@@ -523,6 +537,41 @@ def execute_mcp_tool(
         elif tool_name == "get_compliance_deadlines":
             fy = str(arguments.get("financial_year", "2026-27"))
             return {"financial_year": fy, "obligations": get_compliance_calendar(fy)}
+
+        elif tool_name == "record_voice_transaction":
+            voice_text = str(arguments.get("voice_text") or "").strip()
+            if not voice_text:
+                raise SecurityPolicyException("Field 'voice_text' is required.", status_code=400)
+
+            import core_brain
+            import superintelligence
+
+            try:
+                staged = core_brain.stage_voice_proposal(
+                    conn=conn,
+                    business_id=tenant_id,
+                    actor_id=context.uid,
+                    voice_text=voice_text,
+                )
+            except superintelligence.SecurityPolicyException as spe:
+                raise SecurityPolicyException(spe.message, status_code=spe.code)
+
+            if staged.get("status") == "pending_approval":
+                _write_mcp_audit(
+                    conn,
+                    tenant_id,
+                    context.uid,
+                    "VOICE_PROPOSAL_STAGED",
+                    "proposal",
+                    staged.get("proposal_id"),
+                    {
+                        "entry_type": staged.get("entry_type"),
+                        "amount": staged.get("amount"),
+                        "customer_id": staged.get("customer_id"),
+                    },
+                )
+                conn.commit()
+            return staged
 
         raise SecurityPolicyException(f"Unknown MCP tool: {tool_name}", status_code=403)
 
