@@ -27,6 +27,13 @@ const VALID_ROLES = new Set<MvpRole>([
   "delivery_lead",
   "finance",
   "client",
+  "operations",
+  "support",
+  "developer",
+  "owner",
+  "staff",
+  "franchise_admin",
+  "consumer",
 ]);
 
 const VALID_USER_STATUSES = new Set<UserAccountStatus>([
@@ -65,6 +72,10 @@ const VALID_LEDGER_SOURCES = new Set<LedgerSource>([
   "manual",
   "app-ai",
   "whatsapp-ai",
+  "studio_web",
+  "desktop_exe",
+  "consumer_app",
+  "api",
 ]);
 
 let configuredPhoneNormalizationMode: PhoneNormalizationMode = "digits10";

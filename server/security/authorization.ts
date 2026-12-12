@@ -13,9 +13,12 @@ export type PlatformPermission =
   | "shop:read"
   | "shop:update"
   | "shop:delete"
+  | "khata:parse"
   | "ledger:read"
   | "ledger:propose"
   | "ledger:write"
+  | "ledger:history:read"
+  | "ledger:consumer:read"
   | "ledger:approve"
   | "customer:read"
   | "customer:write"
@@ -35,14 +38,96 @@ export type PlatformPermission =
   | "admin:shops"
   | "claims:sync";
 
+/**
+ * 5-Tier RBAC + Legacy & Consumer Permission Matrix:
+ * - Canonical 5-tier roles: super_admin, finance, sales_rep, delivery_lead, client
+ * - Extended khata / legacy / consumer roles: operations, support, developer, owner, staff, franchise_admin, consumer
+ */
 export const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPermission>>> = {
+  consumer: new Set<PlatformPermission>([
+    "ledger:consumer:read",
+  ]),
+  developer: new Set<PlatformPermission>([
+    "shop:read",
+    "khata:parse",
+    "ledger:read",
+    "ledger:history:read",
+    "customer:read",
+    "insights:read",
+    "ai:invoke",
+  ]),
+  support: new Set<PlatformPermission>([
+    "shop:read",
+    "khata:parse",
+    "ledger:read",
+    "ledger:write",
+    "ledger:history:read",
+    "customer:read",
+    "customer:write",
+    "insights:read",
+    "ai:invoke",
+  ]),
+  staff: new Set<PlatformPermission>([
+    "shop:read",
+    "khata:parse",
+    "ledger:read",
+    "ledger:write",
+    "ledger:history:read",
+    "customer:read",
+    "customer:write",
+    "insights:read",
+    "ai:invoke",
+  ]),
+  operations: new Set<PlatformPermission>([
+    "shop:read",
+    "khata:parse",
+    "ledger:read",
+    "ledger:write",
+    "ledger:history:read",
+    "customer:read",
+    "customer:write",
+    "insights:read",
+    "ai:invoke",
+    "whatsapp:send",
+  ]),
+  owner: new Set<PlatformPermission>([
+    "shop:read",
+    "shop:update",
+    "khata:parse",
+    "ledger:read",
+    "ledger:propose",
+    "ledger:write",
+    "ledger:history:read",
+    "ledger:consumer:read",
+    "customer:read",
+    "customer:write",
+    "insights:read",
+    "insights:delete",
+    "ai:invoke",
+    "ai:approve_action",
+    "whatsapp:send",
+    "billing:manage",
+  ]),
+  franchise_admin: new Set<PlatformPermission>([
+    "shop:read",
+    "khata:parse",
+    "ledger:read",
+    "ledger:history:read",
+    "customer:read",
+    "insights:read",
+    "admin:metrics",
+    "admin:shops",
+  ]),
   super_admin: new Set<PlatformPermission>([
     "shop:read",
     "shop:update",
     "shop:delete",
+    "khata:parse",
     "ledger:read",
     "ledger:propose",
     "ledger:write",
+    "ledger:history:read",
+    "ledger:consumer:read",
     "ledger:approve",
     "customer:read",
     "customer:write",
@@ -64,12 +149,17 @@ export const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPerm
   ]),
   finance: new Set<PlatformPermission>([
     "shop:read",
+    "khata:parse",
     "ledger:read",
     "ledger:propose",
     "ledger:write",
+    "ledger:history:read",
+    "ledger:consumer:read",
     "ledger:approve",
     "customer:read",
+    "customer:write",
     "insights:read",
+    "ai:invoke",
     "ai:approve_action",
     "billing:manage",
     "billing:invoice_read",
@@ -96,8 +186,11 @@ export const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPerm
   client: new Set<PlatformPermission>([
     "shop:read",
     "shop:update",
+    "khata:parse",
     "ledger:read",
     "ledger:propose",
+    "ledger:history:read",
+    "ledger:consumer:read",
     "customer:read",
     "customer:write",
     "insights:read",
@@ -181,6 +274,7 @@ export function requirePlatformAdmin(
 export function requireShopMembership(
   ctx: ServerAuthContext | undefined | null,
   targetShopId: string | undefined | null,
+  options: { allowFranchiseRead?: boolean } = {},
 ): ServerAuthContext {
   const active = requireActiveUser(ctx);
   const cleanShopId = typeof targetShopId === "string" ? targetShopId.trim() : "";
@@ -193,6 +287,10 @@ export function requireShopMembership(
   }
 
   if (active.role === "super_admin") {
+    return active;
+  }
+
+  if (active.role === "franchise_admin" && options.allowFranchiseRead) {
     return active;
   }
 
@@ -304,10 +402,113 @@ export function requirePermission(
   }
 
   if (targetShopId !== undefined) {
-    requireShopMembership(active, targetShopId);
+    const isReadPermission =
+      permission === "shop:read" ||
+      permission === "khata:parse" ||
+      permission === "ledger:read" ||
+      permission === "ledger:history:read" ||
+      permission === "customer:read" ||
+      permission === "insights:read";
+    requireShopMembership(active, targetShopId, {
+      allowFranchiseRead: isReadPermission,
+    });
   }
 
   return active;
+}
+
+/**
+ * Enforces consumer ledger access and tenant isolation:
+ * - `consumer` role may ONLY read their own verified phone number's ledger history (across shops or filtered by shopId).
+ * - `super_admin` may query any specified customerPhone across all shops or filtered by shopId.
+ * - Non-`super_admin`, non-`consumer` roles (`finance`, `owner`, etc.) are strictly scoped to their own `authContext.shopId`:
+ *   - If `requestedShopId` is provided and does not match `authContext.shopId`, rejects with 403 `TENANT_SCOPE_VIOLATION`.
+ *   - If `requestedShopId` is omitted, defaults `effectiveShopId` to `authContext.shopId` (rejecting with 403 if `authContext.shopId` is missing).
+ */
+export function requireConsumerLedgerAccess(
+  ctx: ServerAuthContext | undefined | null,
+  requestedPhone?: string | null,
+  requestedShopId?: string | null,
+): {
+  authContext: ServerAuthContext;
+  normalizedPhone: string;
+  effectiveShopId: string | undefined;
+} {
+  const active = requirePermission(ctx, "ledger:consumer:read");
+  const normalizeDigits = (val: string | null | undefined): string => {
+    const digits = (val ?? "").replace(/\D/g, "");
+    if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
+    if (digits.length === 11 && digits.startsWith("0")) return digits.slice(1);
+    return digits;
+  };
+
+  const requestedNormalized = normalizeDigits(requestedPhone);
+  const cleanRequestedShopId =
+    typeof requestedShopId === "string" ? requestedShopId.trim() : "";
+
+  if (active.role === "consumer") {
+    const verifiedPhone = normalizeDigits(active.consumerPhone);
+    if (!/^\d{10}$/.test(verifiedPhone)) {
+      throw new ServerSecurityError(
+        403,
+        "CONSUMER_PHONE_UNVERIFIED",
+        "A verified 10-digit consumer phone number is required to access your khata history.",
+      );
+    }
+    if (requestedNormalized && requestedNormalized !== verifiedPhone) {
+      throw new ServerSecurityError(
+        403,
+        "CONSUMER_SCOPE_DENIED",
+        "Consumers can only access their own historical ledger entries.",
+      );
+    }
+    return {
+      authContext: active,
+      normalizedPhone: verifiedPhone,
+      effectiveShopId: cleanRequestedShopId || undefined,
+    };
+  }
+
+  if (!/^\d{10}$/.test(requestedNormalized)) {
+    throw new ServerSecurityError(
+      400,
+      "INVALID_CUSTOMER_PHONE",
+      "A valid 10-digit customerPhone query parameter is required.",
+    );
+  }
+
+  if (active.role === "super_admin") {
+    return {
+      authContext: active,
+      normalizedPhone: requestedNormalized,
+      effectiveShopId: cleanRequestedShopId || undefined,
+    };
+  }
+
+  const rawAssignedShopId = active.tenantId ?? active.shopId;
+  const assignedShopId =
+    typeof rawAssignedShopId === "string" ? rawAssignedShopId.trim() : "";
+  if (!assignedShopId) {
+    throw new ServerSecurityError(
+      403,
+      "TENANT_SCOPE_VIOLATION",
+      "Shop scope is required to access consumer ledger entries.",
+    );
+  }
+
+  if (cleanRequestedShopId && cleanRequestedShopId !== assignedShopId) {
+    throw new ServerSecurityError(
+      403,
+      "TENANT_SCOPE_VIOLATION",
+      "You are not authorized to access consumer ledger entries for another shop.",
+    );
+  }
+
+  return {
+    authContext: active,
+    normalizedPhone: requestedNormalized,
+    effectiveShopId: assignedShopId,
+  };
 }
 
 // ----------------------------------------------------------------------------

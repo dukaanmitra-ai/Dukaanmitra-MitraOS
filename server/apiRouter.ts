@@ -13,10 +13,20 @@ import {
   type AuthVerificationDeps,
 } from "./security/authContext";
 import {
+  requireConsumerLedgerAccess,
   requirePermission,
   requirePlatformAdmin,
   requireShopMembership,
 } from "./security/authorization";
+import {
+  KhataEntryCreateRequestSchema,
+  KhataParseRequestSchema,
+  KhataSurfaceSchema,
+  type KhataErrorEnvelope,
+  type KhataTransactionType,
+} from "../services/khata/khataContract";
+import { KhataParseError, parseHinglishKhataText } from "./khata/hinglishParser";
+import { DurableKhataLedgerStore } from "./khata/ledgerStore";
 import {
   authorizeAndExecuteAiTool,
   sanitizeUntrustedPromptInput,
@@ -80,6 +90,7 @@ export interface ApiRouterDeps {
   onboardingStore?: OnboardingStoreAdapter;
   paymentGateway?: PaymentGatewayClient;
   paymentPersistence?: PaymentPersistenceAdapter;
+  khataStore?: DurableKhataLedgerStore;
   mrrPersistence?: MrrPersistenceAdapter;
   nowMs?: () => number;
   webhookSecret?: string;
@@ -90,6 +101,7 @@ export interface ApiRouterDeps {
   rateLimiter?: InMemoryRateLimiter;
   aiMaxRequestsPerMinute?: number;
   munimMaxRequestsPerMinute?: number;
+  khataMaxRequestsPerMinute?: number;
   aiToolExecutor?: AiToolExecutor;
   approvalStore?: ApprovalTicketStore;
   generateText?: (params: {
@@ -324,6 +336,34 @@ export function mountHardenedApiRoutes(
   const generateText = deps.generateText ?? defaultGenerateCopilotText;
   const aiToolExecutor = deps.aiToolExecutor ?? createDefaultAiToolExecutor();
   const approvalStore = deps.approvalStore ?? createFirestoreApprovalStore();
+  const khataStore = deps.khataStore ?? new DurableKhataLedgerStore();
+
+  function sendKhataError(res: Response, error: unknown): void {
+    if (error instanceof KhataParseError) {
+      const envelope: KhataErrorEnvelope = {
+        ok: false,
+        error: {
+          code: error.code,
+          message: error.message,
+          fieldErrors: error.fieldErrors,
+        },
+      };
+      res.status(error.statusCode).json(envelope);
+      return;
+    }
+    if (error instanceof ServerSecurityError) {
+      const envelope: KhataErrorEnvelope = {
+        ok: false,
+        error: {
+          code: error.code,
+          message: error.safeMessage,
+        },
+      };
+      res.status(error.statusCode).json(envelope);
+      return;
+    }
+    sendSafeError(res, error);
+  }
 
   // Strict CORS on /api/* (no wildcard *)
   app.use("/api", createCorsMiddleware(deps.allowedOrigins));
@@ -936,6 +976,270 @@ export function mountHardenedApiRoutes(
         return res.status(200).json(decision);
       } catch (error) {
         return sendSafeError(res, error);
+      }
+    },
+  );
+
+  // --------------------------------------------------------------------------
+  // 6. Unified Hinglish Khata Parsing & Durable Historical Ledger APIs
+  // --------------------------------------------------------------------------
+  const khataRateLimit = createRateLimitMiddleware(
+    {
+      keyPrefix: "khata_api",
+      windowMs: 60_000,
+      maxRequests: deps.khataMaxRequestsPerMinute ?? 120,
+    },
+    rateLimiter,
+  );
+
+  app.post(
+    "/api/khata/parse",
+    authenticateRequest({ deps: deps.authDeps }),
+    khataRateLimit,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const parsedBody = KhataParseRequestSchema.safeParse(req.body);
+        if (!parsedBody.success) {
+          const fieldErrors: Record<string, string> = {};
+          for (const issue of parsedBody.error.issues) {
+            fieldErrors[issue.path.join(".") || "body"] = issue.message;
+          }
+          throw new KhataParseError(
+            400,
+            "INVALID_INPUT",
+            "Invalid Hinglish khata parse request.",
+            fieldErrors,
+          );
+        }
+
+        const ctx = requirePermission(
+          req.authContext,
+          "khata:parse",
+          parsedBody.data.shopId,
+        );
+
+        const preview = parseHinglishKhataText(parsedBody.data);
+
+        await recordSecurityAudit(
+          {
+            actorId: ctx.uid,
+            actorRole: ctx.role,
+            action: "khata:parse",
+            targetType: "khata",
+            shopId: parsedBody.data.shopId,
+            outcome: "ALLOW",
+            metadata: {
+              surface: preview.surface,
+              type: preview.type,
+              confidence: preview.confidence,
+            },
+          },
+          deps.auditSink,
+        );
+
+        return res.status(200).json({ ok: true, preview });
+      } catch (error) {
+        return sendKhataError(res, error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/khata/entries",
+    authenticateRequest({ deps: deps.authDeps }),
+    khataRateLimit,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const parsedBody = KhataEntryCreateRequestSchema.safeParse(req.body);
+        if (!parsedBody.success) {
+          const fieldErrors: Record<string, string> = {};
+          for (const issue of parsedBody.error.issues) {
+            fieldErrors[issue.path.join(".") || "body"] = issue.message;
+          }
+          throw new KhataParseError(
+            400,
+            "INVALID_INPUT",
+            "Invalid khata ledger entry payload.",
+            fieldErrors,
+          );
+        }
+
+        const ctx = requirePermission(
+          req.authContext,
+          "ledger:write",
+          parsedBody.data.shopId,
+        );
+
+        const result = khataStore.appendEntry({
+          input: parsedBody.data,
+          idempotencyKeyHeader: req.header("Idempotency-Key") ?? undefined,
+          actorId: ctx.uid,
+          actorRole: ctx.role,
+        });
+
+        await recordSecurityAudit(
+          {
+            actorId: ctx.uid,
+            actorRole: ctx.role,
+            action: "khata:entry:create",
+            targetType: "ledger",
+            shopId: parsedBody.data.shopId,
+            outcome: "ALLOW",
+            metadata: {
+              entryId: result.entry.id,
+              surface: result.entry.surface,
+              idempotentReplay: result.idempotentReplay,
+              syncVersion: result.syncVersion,
+            },
+          },
+          deps.auditSink,
+        );
+
+        return res.status(result.idempotentReplay ? 200 : 201).json(result);
+      } catch (error) {
+        return sendKhataError(res, error);
+      }
+    },
+  );
+
+  const rejectImmutableLedgerMutation = (req: AuthenticatedRequest, res: Response) => {
+    return sendKhataError(
+      res,
+      new ServerSecurityError(
+        403,
+        "LEDGER_IMMUTABLE",
+        `Historical ledger entry "${req.params.entryId}" is immutable and cannot be modified or deleted. Record a compensating entry instead.`,
+      ),
+    );
+  };
+
+  app.patch(
+    "/api/khata/entries/:entryId",
+    authenticateRequest({ deps: deps.authDeps }),
+    rejectImmutableLedgerMutation,
+  );
+
+  app.delete(
+    "/api/khata/entries/:entryId",
+    authenticateRequest({ deps: deps.authDeps }),
+    rejectImmutableLedgerMutation,
+  );
+
+  app.get(
+    "/api/khata/shops/:shopId/ledger",
+    authenticateRequest({ deps: deps.authDeps }),
+    khataRateLimit,
+    (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const shopId = String(req.params.shopId ?? "");
+        requirePermission(req.authContext, "ledger:history:read", shopId);
+
+        const rawType = typeof req.query.type === "string" ? req.query.type.trim().toLowerCase() : undefined;
+        let typeFilter: KhataTransactionType | undefined;
+        if (rawType === "udhaar" || rawType === "credit") typeFilter = "udhaar";
+        else if (rawType === "payment") typeFilter = "payment";
+        else if (rawType) {
+          throw new KhataParseError(400, "INVALID_FILTER", `Unsupported type filter "${rawType}".`, {
+            type: "Expected 'udhaar', 'credit', or 'payment'.",
+          });
+        }
+
+        const rawSurface = typeof req.query.surface === "string" ? req.query.surface.trim() : undefined;
+        const parsedSurface = rawSurface ? KhataSurfaceSchema.safeParse(rawSurface) : null;
+        if (parsedSurface && !parsedSurface.success) {
+          throw new KhataParseError(400, "INVALID_FILTER", `Unsupported surface filter "${rawSurface}".`);
+        }
+
+        const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : undefined;
+        const offset = typeof req.query.offset === "string" ? Number(req.query.offset) : undefined;
+        const fromMs = typeof req.query.fromMs === "string" ? Number(req.query.fromMs) : undefined;
+        const toMs = typeof req.query.toMs === "string" ? Number(req.query.toMs) : undefined;
+        const sinceVersion =
+          typeof req.query.sinceVersion === "string" ? Number(req.query.sinceVersion) : undefined;
+
+        const history = khataStore.listShopLedger(shopId, {
+          customerPhone: typeof req.query.customerPhone === "string" ? req.query.customerPhone : undefined,
+          type: typeFilter,
+          surface: parsedSurface?.success ? parsedSurface.data : undefined,
+          search: typeof req.query.search === "string" ? req.query.search : undefined,
+          fromMs: Number.isFinite(fromMs) ? fromMs : undefined,
+          toMs: Number.isFinite(toMs) ? toMs : undefined,
+          sinceVersion: Number.isFinite(sinceVersion) ? sinceVersion : undefined,
+          limit: Number.isFinite(limit) ? limit : undefined,
+          offset: Number.isFinite(offset) ? offset : undefined,
+        });
+
+        return res.status(200).json(history);
+      } catch (error) {
+        return sendKhataError(res, error);
+      }
+    },
+  );
+
+  app.get(
+    "/api/khata/sync",
+    authenticateRequest({ deps: deps.authDeps }),
+    khataRateLimit,
+    (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const shopId = typeof req.query.shopId === "string" ? req.query.shopId.trim() : "";
+        if (!shopId) {
+          throw new KhataParseError(400, "INVALID_SHOP_ID", "shopId query parameter is required.");
+        }
+        requirePermission(req.authContext, "ledger:read", shopId);
+
+        const sinceVersion = Number(req.query.sinceVersion ?? 0);
+        const rawSurface = typeof req.query.surface === "string" ? req.query.surface.trim() : "studio_web";
+        const parsedSurface = KhataSurfaceSchema.safeParse(rawSurface);
+        if (!parsedSurface.success) {
+          throw new KhataParseError(400, "INVALID_SURFACE", `Unsupported client surface "${rawSurface}".`);
+        }
+
+        const delta = khataStore.getSyncDelta(shopId, sinceVersion, parsedSurface.data);
+        return res.status(200).json(delta);
+      } catch (error) {
+        return sendKhataError(res, error);
+      }
+    },
+  );
+
+  app.get(
+    "/api/khata/consumer/ledger",
+    authenticateRequest({ deps: deps.authDeps }),
+    khataRateLimit,
+    (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const requestedPhone =
+          typeof req.query.customerPhone === "string" ? req.query.customerPhone : undefined;
+        const requestedShopId =
+          typeof req.query.shopId === "string" ? req.query.shopId.trim() : undefined;
+        const { normalizedPhone, effectiveShopId } = requireConsumerLedgerAccess(
+          req.authContext,
+          requestedPhone,
+          requestedShopId,
+        );
+
+        const rawType = typeof req.query.type === "string" ? req.query.type.trim().toLowerCase() : undefined;
+        let typeFilter: KhataTransactionType | undefined;
+        if (rawType === "udhaar" || rawType === "credit") typeFilter = "udhaar";
+        else if (rawType === "payment") typeFilter = "payment";
+        else if (rawType) {
+          throw new KhataParseError(400, "INVALID_FILTER", `Unsupported type filter "${rawType}".`);
+        }
+
+        const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : undefined;
+        const offset = typeof req.query.offset === "string" ? Number(req.query.offset) : undefined;
+
+        const history = khataStore.listConsumerLedger(normalizedPhone, {
+          shopId: effectiveShopId,
+          type: typeFilter,
+          limit: Number.isFinite(limit) ? limit : undefined,
+          offset: Number.isFinite(offset) ? offset : undefined,
+        });
+
+        return res.status(200).json(history);
+      } catch (error) {
+        return sendKhataError(res, error);
       }
     },
   );

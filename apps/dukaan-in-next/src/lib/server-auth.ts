@@ -14,6 +14,7 @@ export interface NextServerAuthContext {
   readonly status: AccountStatus;
   readonly tenantId: string | null;
   readonly shopId: string | null;
+  readonly consumerPhone?: string | null;
   readonly tierVersion: number;
   readonly authTimeMs: number;
 }
@@ -123,6 +124,11 @@ export async function verifyNextRequestAuth(
 
   const authTimeMs = typeof decoded.auth_time === 'number' ? decoded.auth_time * 1000 : 0;
 
+  const consumerPhone =
+    typeof decoded.phone_number === 'string' && decoded.phone_number.trim().length > 0
+      ? decoded.phone_number.trim()
+      : null;
+
   return Object.freeze({
     uid: decoded.uid,
     email: typeof decoded.email === 'string' ? decoded.email : '',
@@ -130,6 +136,7 @@ export async function verifyNextRequestAuth(
     status,
     tenantId,
     shopId: tenantId,
+    consumerPhone,
     tierVersion,
     authTimeMs,
   });

@@ -51,6 +51,9 @@ import { Button } from "./ui/Button";
 import { Input } from "./ui/Input";
 import { Card } from "./ui/Card";
 import { StatWidget } from "./ui/StatWidget";
+import { KhataWorkspacePanel } from "./KhataWorkspacePanel";
+import { KhataClient } from "../services/khata/khataClient";
+import { getFirebaseAuth } from "../firebase";
 
 interface StoreDashboardProps {
   storeId: string;
@@ -84,8 +87,23 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<
-    "overview" | "live-desk" | "inventory" | "alerts" | "marketing" | "qr"
+    "overview" | "khata" | "live-desk" | "inventory" | "alerts" | "marketing" | "qr"
   >("overview");
+
+  const khataClient = useMemo(() => {
+    if (isDemo) return undefined;
+    return new KhataClient({
+      surface: "studio_web",
+      getAuthToken: async () => {
+        try {
+          const auth = getFirebaseAuth();
+          return (await auth.currentUser?.getIdToken()) ?? null;
+        } catch {
+          return null;
+        }
+      },
+    });
+  }, [isDemo]);
   const [marketingType, setMarketingType] = useState("Festival Greeting");
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -438,6 +456,13 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
           Overview
         </button>
         <button
+          onClick={() => setActiveTab("khata")}
+          className={`pb-3 text-sm font-bold uppercase tracking-wider transition-colors whitespace-nowrap ${activeTab === "khata" ? "border-b-2 border-indigo-600 text-indigo-600" : "text-gray-500 hover:text-gray-700"}`}
+          data-testid="tab-khata"
+        >
+          Hinglish Khata &amp; Ledger
+        </button>
+        <button
           onClick={() => setActiveTab("live-desk")}
           className={`pb-3 text-sm font-bold uppercase tracking-wider transition-colors whitespace-nowrap ${activeTab === "live-desk" ? "border-b-2 border-indigo-600 text-indigo-600" : "text-gray-500 hover:text-gray-700"}`}
         >
@@ -469,6 +494,47 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
           QR Assets
         </button>
       </div>
+
+      {activeTab === "khata" && (
+        <KhataWorkspacePanel
+          shopId={storeId}
+          role={session?.role ?? "owner"}
+          surface="studio_web"
+          khataClient={khataClient}
+          initialEntries={ledgerEntries.map((e, idx) => ({
+            id: e.id,
+            shopId: e.shopId,
+            sequenceNumber: ledgerEntries.length - idx,
+            syncVersion: ledgerEntries.length - idx,
+            customerPhone: e.customerPhone,
+            customerName: e.customerName,
+            amount: e.amount,
+            items: e.item,
+            type: e.type === "payment" ? "payment" : "udhaar",
+            wireType: e.type === "payment" ? "payment" : "credit",
+            surface: e.source === "whatsapp" || e.source === "whatsapp-ai" ? "whatsapp" : "studio_web",
+            source: e.source,
+            rawText: e.rawText,
+            parseConfidence: e.sourceConfidence,
+            runningBalanceAfter: e.amount,
+            idempotencyKey: e.id,
+            correlationId: e.correlationId ?? e.id,
+            actorId: e.actorId ?? "system",
+            actorRole: session?.role ?? "owner",
+            createdAtMs: e.createdAtMs,
+          }))}
+          initialCustomers={customers.map((c) => ({
+            shopId: c.shopId,
+            customerPhone: c.phone,
+            customerName: c.name,
+            balance: c.balance,
+            totalUdhaar: c.balance > 0 ? c.balance : 0,
+            totalPayment: 0,
+            entryCount: c.visitCount,
+            lastEntryAtMs: c.lastVisitMs ?? Date.now(),
+          }))}
+        />
+      )}
 
       {activeTab === "live-desk" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:h-[700px] animate-in fade-in zoom-in duration-500">

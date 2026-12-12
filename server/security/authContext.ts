@@ -18,6 +18,8 @@ export interface AuthoritativeUserDoc {
   shopId?: string | null;
   tenantId?: string | null;
   tierVersion?: number;
+  consumerPhone?: string | null;
+  phone?: string | null;
   sessionRevokedAt?: unknown;
 }
 
@@ -34,6 +36,7 @@ export interface ServerAuthContext {
   readonly status: "active" | "pending" | "suspended";
   readonly tenantId: string | null;
   readonly shopId: string | null;
+  readonly consumerPhone?: string | null;
   readonly tierVersion: number;
   readonly authTimeMs: number;
   readonly sessionRevokedAtMs: number | null;
@@ -52,7 +55,16 @@ export interface AuthVerificationDeps {
   nowMs?: () => number;
 }
 
-export const ALLOWED_ROLES = new Set<MvpRole>(CANONICAL_ROLES);
+export const ALLOWED_ROLES = new Set<MvpRole>([
+  ...CANONICAL_ROLES,
+  "operations",
+  "support",
+  "developer",
+  "owner",
+  "staff",
+  "franchise_admin",
+  "consumer",
+]);
 
 function normalizeTimestampMs(value: unknown): number | null {
   if (value === null || value === undefined) return null;
@@ -72,8 +84,11 @@ function normalizeTimestampMs(value: unknown): number | null {
 }
 
 function normalizeRole(raw: unknown): MvpRole {
-  if (isCanonicalRole(raw) && ALLOWED_ROLES.has(raw)) {
-    return raw;
+  if (
+    (isCanonicalRole(raw) || typeof raw === "string") &&
+    ALLOWED_ROLES.has(raw as MvpRole)
+  ) {
+    return raw as MvpRole;
   }
   throw new ServerSecurityError(
     403,
@@ -305,6 +320,12 @@ export async function verifyBearerAuthContext(
       ? rawTenant.trim()
       : null;
 
+  const rawConsumerPhone =
+    (typeof profile.consumerPhone === "string" && profile.consumerPhone.trim()) ||
+    (typeof profile.phone === "string" && profile.phone.trim()) ||
+    (typeof decoded.phone_number === "string" && decoded.phone_number.trim()) ||
+    null;
+
   return Object.freeze({
     uid: decoded.uid,
     email:
@@ -317,6 +338,7 @@ export async function verifyBearerAuthContext(
     status,
     tenantId,
     shopId: tenantId,
+    consumerPhone: rawConsumerPhone,
     tierVersion: tokenClaimsCheck.valid ? tokenClaimsCheck.claims.tierVersion : TIER_VERSION,
     authTimeMs,
     sessionRevokedAtMs,
