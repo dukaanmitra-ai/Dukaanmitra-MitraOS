@@ -60,7 +60,7 @@ function makeSession(overrides: Partial<AuthSession> = {}): AuthSession {
   return {
     uid: "uid-owner-1",
     email: "owner@shop.in",
-    role: "owner",
+    role: "client",
     legacyRole: "merchant",
     status: "active",
     shopId: "shop-a",
@@ -124,14 +124,16 @@ describe("Canonical Field & Role Mapping", () => {
   });
 
   it("maps verified roles accurately and rejects unknown roles", () => {
-    expect(parseMvpRole("owner")).toBe("owner");
-    expect(parseMvpRole("staff")).toBe("staff");
-    expect(parseMvpRole("franchise_admin")).toBe("franchise_admin");
+    expect(parseMvpRole("client")).toBe("client");
+    expect(parseMvpRole("sales_rep")).toBe("sales_rep");
+    expect(parseMvpRole("delivery_lead")).toBe("delivery_lead");
+    expect(parseMvpRole("finance")).toBe("finance");
     expect(parseMvpRole("super_admin")).toBe("super_admin");
 
-    expect(mapMvpRoleToLegacyRole("owner")).toBe("merchant");
-    expect(mapMvpRoleToLegacyRole("staff")).toBe("merchant");
-    expect(mapMvpRoleToLegacyRole("franchise_admin")).toBe("superadmin");
+    expect(mapMvpRoleToLegacyRole("client")).toBe("merchant");
+    expect(mapMvpRoleToLegacyRole("sales_rep")).toBe("merchant");
+    expect(mapMvpRoleToLegacyRole("delivery_lead")).toBe("merchant");
+    expect(mapMvpRoleToLegacyRole("finance")).toBe("superadmin");
     expect(mapMvpRoleToLegacyRole("super_admin")).toBe("superadmin");
 
     expect(() => parseMvpRole("hacker_admin")).toThrowError(AdapterError);
@@ -232,7 +234,7 @@ describe("Canonical Field & Role Mapping", () => {
 
 describe("Authentication, Authorization & Session Security Boundaries", () => {
   it("allows owner to access own shop (Case 1)", () => {
-    const session = makeSession({ role: "owner", shopId: "shop-a" });
+    const session = makeSession({ role: "client", shopId: "shop-a" });
     expect(assertShopAccess(session, "shop-a")).toEqual(session);
     expect(assertShopAccess(session, "shop-a", { requireOwner: true })).toEqual(
       session,
@@ -240,7 +242,7 @@ describe("Authentication, Authorization & Session Security Boundaries", () => {
   });
 
   it("blocks user from accessing another shop (Case 2)", async () => {
-    const session = makeSession({ uid: "uid-a", role: "owner", shopId: "shop-a" });
+    const session = makeSession({ uid: "uid-a", role: "client", shopId: "shop-a" });
 
     expect(() => assertShopAccess(session, "shop-b")).toThrowError(
       /not authorized for shop "shop-b"/,
@@ -263,7 +265,7 @@ describe("Authentication, Authorization & Session Security Boundaries", () => {
 
   it("blocks staff from owner-only shop profile updates", async () => {
     const staffSession = makeSession({
-      role: "staff",
+      role: "delivery_lead",
       shopId: "shop-a",
       canManageShop: false,
     });
@@ -279,7 +281,7 @@ describe("Authentication, Authorization & Session Security Boundaries", () => {
         uid: "uid-susp",
         rawUserDoc: {
           email: "susp@shop.in",
-          role: "owner",
+          role: "client",
           status: "suspended",
           shopId: "shop-a",
         },
@@ -292,7 +294,7 @@ describe("Authentication, Authorization & Session Security Boundaries", () => {
         uid: "uid-susp",
         rawUserDoc: {
           email: "susp@shop.in",
-          role: "owner",
+          role: "client",
           status: "suspended",
           shopId: "shop-a",
         },
@@ -312,7 +314,7 @@ describe("Authentication, Authorization & Session Security Boundaries", () => {
         uid: "uid-revoked",
         rawUserDoc: {
           email: "revoked@shop.in",
-          role: "owner",
+          role: "client",
           status: "active",
           shopId: "shop-a",
           sessionRevokedAt: new Date(revokedAfterAuth),
@@ -326,7 +328,7 @@ describe("Authentication, Authorization & Session Security Boundaries", () => {
   });
 
   it("blocks ordinary shop owners from global admin metrics and shop listings", async () => {
-    const ownerSession = makeSession({ role: "owner", canAccessAdmin: false });
+    const ownerSession = makeSession({ role: "client", canAccessAdmin: false });
 
     expect(() => assertAdminAccess(ownerSession)).toThrowError(AdapterError);
     await expect(getGlobalMetrics(ownerSession)).rejects.toMatchObject({
@@ -359,7 +361,7 @@ describe("Authentication, Authorization & Session Security Boundaries", () => {
 });
 
 describe("Customer & Ledger Safety Invariants", () => {
-  const ownerSession = makeSession({ role: "owner", shopId: "shop-a" });
+  const ownerSession = makeSession({ role: "client", shopId: "shop-a" });
 
   it("blocks overwriting customer balance via ordinary updateCustomer profile calls (Case 6)", async () => {
     await expect(
@@ -550,7 +552,7 @@ describe("MRR Snapshot History Adapter & RBAC", () => {
   });
 
   it("denies ordinary shop owner access to MRR snapshot history", async () => {
-    const ownerSession = makeSession({ role: "owner", canAccessAdmin: false });
+    const ownerSession = makeSession({ role: "client", canAccessAdmin: false });
     await expect(getMrrSnapshots(ownerSession)).rejects.toMatchObject({
       code: "FORBIDDEN",
     });

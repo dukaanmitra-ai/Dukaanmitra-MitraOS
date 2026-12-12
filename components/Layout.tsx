@@ -765,7 +765,7 @@ const Layout: React.FC<LayoutProps> = ({
         <nav className="flex-1 p-6 space-y-3 overflow-y-auto no-scrollbar">
           <div className="px-5 mb-4 mt-2 text-[10px] font-black uppercase tracking-[0.3em] text-slate-500 italic flex items-center justify-between">
             <span>Core Navigation</span>
-            <span className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse shadow-[0_0_12px_rgba(16,185,129,0.5)]"></span>
+            <span className="w-2 h-2 bg-emerald-500 rounded-full shadow-[0_0_12px_rgba(16,185,129,0.5)]" aria-hidden="true"></span>
           </div>
 
           {navItems.map((item) => (

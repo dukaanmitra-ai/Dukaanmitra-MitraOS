@@ -1,6 +1,6 @@
 # Multi-stage production container for DukaanMitra-OS
 # Stage 1: Build TypeScript Core Engine
-FROM node:20-bookworm-slim AS core-builder
+FROM node:22-bookworm-slim AS core-builder
 WORKDIR /app
 COPY apps/core-engine/package*.json ./apps/core-engine/
 COPY apps/core-engine/prisma ./apps/core-engine/prisma
@@ -29,6 +29,7 @@ COPY --from=core-builder /app/apps/core-engine/dist ./apps/core-engine/dist
 COPY --from=core-builder /app/apps/core-engine/node_modules ./apps/core-engine/node_modules
 COPY apps/core-engine/package.json ./apps/core-engine/
 COPY apps/ai-services ./apps/ai-services
+COPY packages/rbac-policy ./packages/rbac-policy
 COPY scripts ./scripts
 COPY package.json ./
 

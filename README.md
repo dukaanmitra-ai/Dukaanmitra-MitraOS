@@ -8,12 +8,13 @@
 > | Legacy Path | Canonical Path in `Dukaanmitra-Platform` |
 > |---|---|
 > | Root Vite/Bun app (`App.tsx`, `server/security/`, `services/adapters/`) | [`Dukaanmitra-Platform/apps/mitra-os-mobile`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/mitra-os-mobile) |
+> | `apps/mitra-os-web/` | [`Dukaanmitra-Platform/apps/mitra-os-web`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/mitra-os-web) |
 > | `apps/whatsapp-gateway/` | [`Dukaanmitra-Platform/apps/whatsapp-gateway`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/whatsapp-gateway) |
 > | `apps/core-engine/` | [`Dukaanmitra-Platform/apps/core-engine`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/core-engine) |
 > | `apps/ai-services/` | [`Dukaanmitra-Platform/apps/ai-services`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/ai-services) |
 > | `apps/dukaan-in-next/` | [`Dukaanmitra-Platform/apps/dukaan-in-next`](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/tree/main/apps/dukaan-in-next) |
 >
-> This repository is retained in read-only archived state to preserve historical commit hashes and audit trails.
+> See the [Consolidation Blueprint](https://github.com/dukaanmitra-ai/Dukaanmitra-Platform/blob/main/docs/UNIFIED_MONOREPO_CONSOLIDATION.md) for details. This repository is retained in read-only archived state to preserve historical commit hashes and audit trails.
 
 # 🪔 Mitra System
 

@@ -44,46 +44,45 @@ def _seed_governance_fixtures():
     init_superintelligence_db(app_module.DB_PATH)
     extensions.init_extended_db(app_module.DB_PATH)
 
-    conn = app_module.db()
     now_ts = utc_now()
     exp_future = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
 
     biz_a = f"gov_biz_a_{uuid.uuid4().hex[:6]}"
     biz_b = f"gov_biz_b_{uuid.uuid4().hex[:6]}"
 
-    conn.execute("INSERT INTO businesses VALUES(?,?,?,?,?)", (biz_a, "Gov Shop A", "retail", "INR", now_ts))
-    conn.execute("INSERT INTO businesses VALUES(?,?,?,?,?)", (biz_b, "Gov Shop B", "retail", "INR", now_ts))
-
     users = {
-        "super_admin": (f"usr_sa_{uuid.uuid4().hex[:6]}", biz_a, "Super Admin", "owner", "super_admin"),
-        "finance": (f"usr_fin_{uuid.uuid4().hex[:6]}", biz_a, "Finance User", "manager", "finance"),
-        "operations": (f"usr_ops_{uuid.uuid4().hex[:6]}", biz_a, "Ops User", "manager", "operations"),
-        "support": (f"usr_sup_{uuid.uuid4().hex[:6]}", biz_a, "Support User", "staff", "support"),
-        "developer": (f"usr_dev_{uuid.uuid4().hex[:6]}", biz_a, "Dev User", "staff", "developer"),
-        "owner": (f"usr_own_{uuid.uuid4().hex[:6]}", biz_a, "Owner A", "owner", "owner"),
-        "manager": (f"usr_mgr_{uuid.uuid4().hex[:6]}", biz_a, "Manager A", "manager", "manager"),
-        "staff": (f"usr_stf_{uuid.uuid4().hex[:6]}", biz_a, "Staff A", "staff", "staff"),
-        "viewer": (f"usr_vwr_{uuid.uuid4().hex[:6]}", biz_a, "Viewer A", "viewer", "viewer"),
-        "other_owner": (f"usr_oth_{uuid.uuid4().hex[:6]}", biz_b, "Owner B", "owner", "owner"),
+        "super_admin": (f"usr_sa_{uuid.uuid4().hex[:6]}", biz_a, "Super Admin", "super_admin", "super_admin"),
+        "finance": (f"usr_fin_{uuid.uuid4().hex[:6]}", biz_a, "Finance User", "finance", "finance"),
+        "operations": (f"usr_ops_{uuid.uuid4().hex[:6]}", biz_a, "Ops User", "delivery_lead", "operations"),
+        "support": (f"usr_sup_{uuid.uuid4().hex[:6]}", biz_a, "Support User", "sales_rep", "support"),
+        "developer": (f"usr_dev_{uuid.uuid4().hex[:6]}", biz_a, "Dev User", "delivery_lead", "developer"),
+        "owner": (f"usr_own_{uuid.uuid4().hex[:6]}", biz_a, "Owner A", "client", "owner"),
+        "manager": (f"usr_mgr_{uuid.uuid4().hex[:6]}", biz_a, "Manager A", "client", "manager"),
+        "staff": (f"usr_stf_{uuid.uuid4().hex[:6]}", biz_a, "Staff A", "sales_rep", "staff"),
+        "viewer": (f"usr_vwr_{uuid.uuid4().hex[:6]}", biz_a, "Viewer A", "client", "viewer"),
+        "other_owner": (f"usr_oth_{uuid.uuid4().hex[:6]}", biz_b, "Owner B", "client", "owner"),
     }
 
     tokens = {}
     user_ids = {}
-    for key, (uid, bid, name, db_role, tok_role) in users.items():
-        conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (uid, bid, name, db_role, now_ts))
-        tok = f"tok_{key}_{uuid.uuid4().hex}"
-        conn.execute("INSERT INTO auth_tokens VALUES(?,?,?,?,?,?)", (tok, uid, bid, tok_role, exp_future, now_ts))
-        tokens[key] = tok
-        user_ids[key] = uid
-
     prod_a = f"prod_gov_{uuid.uuid4().hex[:6]}"
-    conn.execute(
-        """INSERT INTO products (id, business_id, name, sku, category, unit, quantity, reorder_level, cost_price, selling_price, attributes_json, created_at, updated_at)
-           VALUES (?, ?, 'Aashirvaad Aata 5kg', 'AATA5', 'staples', 'bag', 30, 5, 210.0, 250.0, '{}', ?, ?)""",
-        (prod_a, biz_a, now_ts, now_ts),
-    )
-    conn.commit()
-    conn.close()
+    with app_module.db() as conn:
+        conn.execute("INSERT INTO businesses VALUES(?,?,?,?,?)", (biz_a, "Gov Shop A", "retail", "INR", now_ts))
+        conn.execute("INSERT INTO businesses VALUES(?,?,?,?,?)", (biz_b, "Gov Shop B", "retail", "INR", now_ts))
+
+        for key, (uid, bid, name, db_role, tok_role) in users.items():
+            conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (uid, bid, name, db_role, now_ts))
+            tok = f"tok_{key}_{uuid.uuid4().hex}"
+            conn.execute("INSERT INTO auth_tokens VALUES(?,?,?,?,?,?)", (tok, uid, bid, tok_role, exp_future, now_ts))
+            tokens[key] = tok
+            user_ids[key] = uid
+
+        conn.execute(
+            """INSERT INTO products (id, business_id, name, sku, category, unit, quantity, reorder_level, cost_price, selling_price, attributes_json, created_at, updated_at)
+               VALUES (?, ?, 'Aashirvaad Aata 5kg', 'AATA5', 'staples', 'bag', 30, 5, 210.0, 250.0, '{}', ?, ?)""",
+            (prod_a, biz_a, now_ts, now_ts),
+        )
+        conn.commit()
 
     return {
         "biz_a": biz_a,
@@ -216,10 +215,9 @@ def test_fail_closed_503_when_secrets_unset():
             )
             assert res_dispatch.status_code == 503
 
-        # APP_SECRET unset -> 503 on require_service_auth
-        with patch.dict(os.environ, {"APP_SECRET": ""}, clear=False), patch.object(app_module, "APP_SECRET", ""):
-            res_upload = client.post("/api/uploads", files={"file": ("a.txt", b"hi", "text/plain")})
-            assert res_upload.status_code == 503
+        # Unauthenticated /api/uploads fails closed with 401 under verify_request_auth
+        res_upload = client.post("/api/uploads", files={"file": ("a.txt", b"hi", "text/plain")})
+        assert res_upload.status_code == 401
     finally:
         _cleanup(ctx)
 

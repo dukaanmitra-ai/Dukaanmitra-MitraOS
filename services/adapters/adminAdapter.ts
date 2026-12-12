@@ -29,8 +29,8 @@ import {
 const MAX_MRR_SNAPSHOTS = 6;
 
 /**
- * Reads `metrics/global` strictly for `super_admin` or `franchise_admin`.
- * Ordinary shop owners and staff are rejected with `FORBIDDEN`.
+ * Reads `metrics/global` strictly for `super_admin`.
+ * Non-admin roles are rejected with `FORBIDDEN`.
  */
 export async function getGlobalMetrics(
   session: AuthSession | null | undefined,
@@ -52,8 +52,7 @@ export async function getGlobalMetrics(
 
 /**
  * Reads bounded historical MRR snapshots and forecast variance deltas from
- * `metrics/global/mrr_snapshots` strictly for `super_admin`, `franchise_admin`,
- * or `finance` roles.
+ * `metrics/global/mrr_snapshots` strictly for `super_admin` or `finance` roles.
  */
 export async function getMrrSnapshots(
   session: AuthSession | null | undefined,
@@ -81,7 +80,7 @@ export async function getMrrSnapshots(
 }
 
 /**
- * Lists all platform shops from `shops` strictly for `super_admin` or `franchise_admin`.
+ * Lists all platform shops from `shops` strictly for `super_admin`.
  * Never falls back to fabricated dummy stores.
  */
 export async function getAllShops(
@@ -104,7 +103,7 @@ export async function getAllShops(
 }
 
 /**
- * Real-time platform shops subscription strictly for `super_admin` or `franchise_admin`.
+ * Real-time platform shops subscription strictly for `super_admin`.
  * Never silently returns dummy stores when collection is empty or access fails.
  */
 export function subscribePlatformShops(

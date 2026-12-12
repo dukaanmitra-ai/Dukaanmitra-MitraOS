@@ -4,7 +4,10 @@ import { PrismaClient } from '@prisma/client';
 
 export type CoreRole =
   | 'super_admin'
+  | 'sales_rep'
+  | 'delivery_lead'
   | 'finance'
+  | 'client'
   | 'operations'
   | 'support'
   | 'developer'
@@ -27,7 +30,10 @@ export interface CoreAuthenticatedRequest extends Request {
 
 export const VALID_ROLES = new Set<CoreRole>([
   'super_admin',
+  'sales_rep',
+  'delivery_lead',
   'finance',
+  'client',
   'operations',
   'support',
   'developer',
@@ -191,18 +197,6 @@ export function requireStoreAccess(
       return;
     }
 
-    if (ctx.role === 'franchise_admin') {
-      if (options.allowFranchiseRead && !options.requireOwner) {
-        next();
-        return;
-      }
-      res.status(403).json({
-        success: false,
-        error: 'Franchise admin is not authorized for store mutations.',
-      });
-      return;
-    }
-
     const allowedStore = ctx.storeId || ctx.shopId;
     if (!allowedStore || allowedStore !== targetStoreId) {
       res.status(403).json({
@@ -212,10 +206,15 @@ export function requireStoreAccess(
       return;
     }
 
-    if (options.requireOwner && ctx.role !== 'owner') {
+    if (
+      options.requireOwner &&
+      ctx.role !== 'client' &&
+      ctx.role !== 'finance' &&
+      ctx.role !== 'owner'
+    ) {
       res.status(403).json({
         success: false,
-        error: 'Forbidden: shop owner role is required.',
+        error: 'Forbidden: authorized store role is required.',
       });
       return;
     }
@@ -269,10 +268,10 @@ export function requireProductStoreAccess(
         return;
       }
 
-      if (options.requireOwner && ctx.role !== 'owner') {
+      if (options.requireOwner && ctx.role !== 'client' && ctx.role !== 'owner') {
         res.status(403).json({
           success: false,
-          error: 'Forbidden: shop owner role is required.',
+          error: 'Forbidden: shop owner (client) role is required.',
         });
         return;
       }
