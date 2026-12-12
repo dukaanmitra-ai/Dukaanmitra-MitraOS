@@ -484,7 +484,7 @@ const Features: React.FC = () => {
                   </div>
 
                   <div className="ml-auto bg-primary-container rounded-2xl rounded-tr-sm p-3.5 max-w-[88%] space-y-2">
-                    <p className="text-[11px] font-bold text-primary-fixed">
+                    <p className="text-[11px] font-bold text-white">
                       Munim AI · Auto-Replied in 1.2s
                     </p>
                     <p className="text-white">
@@ -496,10 +496,10 @@ const Features: React.FC = () => {
                       . Advance UPI link neeche hai:
                     </p>
                     <div className="rounded-xl bg-black/25 px-3 py-2 flex items-center justify-between">
-                      <span className="font-grotesk text-xs font-bold text-tertiary-fixed-dim">
+                      <span className="font-grotesk text-xs font-bold text-tertiary-fixed">
                         UPI Paid · ₹364.00
                       </span>
-                      <CheckCircle2 className="w-4 h-4 text-tertiary-fixed-dim" />
+                      <CheckCircle2 className="w-4 h-4 text-tertiary-fixed" />
                     </div>
                   </div>
                 </div>
