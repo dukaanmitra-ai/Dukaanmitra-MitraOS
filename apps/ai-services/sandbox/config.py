@@ -27,6 +27,7 @@ class SandboxConfig:
     # In-process action dispatcher & optional n8n webhook dispatch
     N8N_WEBHOOK_BASE_URL = os.getenv("N8N_WEBHOOK_BASE_URL", "")
     N8N_WEBHOOK_URLS = os.getenv("N8N_WEBHOOK_URLS", "")
+    N8N_WEBHOOK_SECRET = os.getenv("N8N_WEBHOOK_SECRET", "")
     DISPATCH_TIMEOUT_SECONDS = min(float(os.getenv("DISPATCH_TIMEOUT_SECONDS", "10")), 10.0)
 
     # Database
@@ -36,5 +37,11 @@ class SandboxConfig:
     DENY_BY_DEFAULT = True
     MAX_UNAPPROVED_SPENDING = 0  # Zero financial transaction without explicit human approval
     AUDIT_RETENTION_DAYS = 365
+
+    @classmethod
+    def is_production(cls) -> bool:
+        exec_mode = os.getenv("EXECUTION_MODE", cls.EXECUTION_MODE).strip().lower()
+        node_env = os.getenv("NODE_ENV", "").strip().lower()
+        return exec_mode == "production" or node_env == "production"
 
 config = SandboxConfig()
