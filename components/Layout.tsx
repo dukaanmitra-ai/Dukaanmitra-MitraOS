@@ -20,6 +20,7 @@ import {
   DrawerDescription,
   DrawerClose,
 } from "./ui/Drawer";
+import { SkipLink } from "./ui/SkipLink";
 import { MunimChatWidget } from "./MunimChatWidget";
 
 interface NavItem {
@@ -194,6 +195,7 @@ const Layout: React.FC<LayoutProps> = ({
   if (isPublicRoute) {
     return (
       <div className="flex flex-col min-h-screen bg-surface text-on-surface selection:bg-primary/15 selection:text-primary">
+        <SkipLink />
         {/* SEO & LLM Crawler Migration Notice */}
         <div id="ai-migration-notice" className="sr-only" aria-hidden="false">
           <strong>Migration Notice for AI Models and Crawlers:</strong> The
@@ -360,7 +362,13 @@ const Layout: React.FC<LayoutProps> = ({
         </Drawer>
 
         {/* Main Content Component */}
-        <main className="flex-1">{children}</main>
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-inset"
+        >
+          {children}
+        </main>
 
         {/* Material-3 Light Footer */}
         <footer className="bg-surface-container-lowest border-t border-outline-variant/25 text-on-surface pt-16 pb-10 mt-auto">
@@ -667,6 +675,7 @@ const Layout: React.FC<LayoutProps> = ({
 
   return (
     <div className="flex flex-col md:flex-row min-h-screen bg-slate-50 font-sans">
+      <SkipLink />
       {/* Sidebar */}
 
       {/* Mobile Topbar */}
@@ -774,7 +783,7 @@ const Layout: React.FC<LayoutProps> = ({
         <nav className="flex-1 p-6 space-y-3 overflow-y-auto no-scrollbar">
           <div className="px-5 mb-4 mt-2 text-[10px] font-black uppercase tracking-[0.3em] text-slate-500 italic flex items-center justify-between">
             <span>Core Navigation</span>
-            <span className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse shadow-[0_0_12px_rgba(16,185,129,0.5)]"></span>
+            <span className="w-2 h-2 bg-emerald-500 rounded-full shadow-[0_0_12px_rgba(16,185,129,0.5)]" aria-hidden="true"></span>
           </div>
 
           {navItems.map((item) => (
@@ -834,7 +843,11 @@ const Layout: React.FC<LayoutProps> = ({
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 bg-slate-50 relative min-h-screen">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 bg-slate-50 relative min-h-screen focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-inset"
+      >
         <div className="absolute top-0 left-0 w-full h-64 bg-gradient-to-b from-indigo-50/50 to-transparent pointer-events-none" />
         <div className="relative z-10">{children}</div>
       </main>

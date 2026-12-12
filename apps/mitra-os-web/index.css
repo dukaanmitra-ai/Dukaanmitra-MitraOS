@@ -59,8 +59,36 @@ body {
 
 .gradient-bg { background: linear-gradient(135deg, #1e3a8a 0%, #3b82f6 50%, #06b6d4 100%); }
 .whatsapp-float { position: fixed; bottom: 20px; right: 20px; z-index: 100; }
-.marquee { animation: scroll 20s linear infinite; }
-@keyframes scroll { 0% { transform: translateX(100%); } 100% { transform: translateX(-100%); } }
+.marquee {
+  animation: scroll 4.5s ease-out 1;
+}
+.marquee:hover,
+.marquee:focus-within {
+  animation-play-state: paused;
+}
+@keyframes scroll {
+  0% { transform: translateX(12%); }
+  100% { transform: translateX(0%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .marquee {
+    animation: none !important;
+    transform: none !important;
+  }
+}
 
 /* Advanced Multi-Device Resizer Frame */
 .device-frame {

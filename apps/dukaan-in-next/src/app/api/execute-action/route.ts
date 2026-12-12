@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { executeAction } from '@/lib/services/action-engine';
-import { NextAuthError, verifyNextRequestAuth } from '@/lib/server-auth';
+import {
+  NextAuthError,
+  verifyNextRequestAuth,
+  type NextAuthVerifierDeps,
+} from '@/lib/server-auth';
+import { hasPermission } from '@/lib/rbac';
 
 type ExecuteActionBody = {
   action?: {
@@ -16,6 +21,8 @@ type ExecuteActionBody = {
       };
     };
   };
+  approvalToken?: string;
+  actor?: Record<string, unknown>;
 };
 
 const MAX_STRING_LENGTH = 500;
@@ -37,21 +44,31 @@ function sanitizeText(value: unknown): string | null {
 
 function validateAndNormalizeBody(
   body: unknown,
-): { valid: true; data: ExecuteActionBody } | { valid: false; message: string } {
+): { valid: true; data: ExecuteActionBody } | { valid: false; status: number; message: string } {
   if (!isPlainObject(body)) {
-    return { valid: false, message: 'Payload must be a JSON object.' };
+    return { valid: false, status: 400, message: 'Payload must be a JSON object.' };
   }
 
   const parsed = body as ExecuteActionBody;
+
+  // Explicitly reject client-supplied actor.role or actor spoofing attempts.
+  if (isPlainObject(parsed.actor) && parsed.actor.role !== undefined) {
+    return {
+      valid: false,
+      status: 400,
+      message: 'Client-supplied actor.role is forbidden; role is derived strictly from the verified Firebase ID token.',
+    };
+  }
+
   if (!isPlainObject(parsed.action)) {
-    return { valid: false, message: 'Missing action object.' };
+    return { valid: false, status: 400, message: 'Missing action object.' };
   }
 
   const actionType = sanitizeText(parsed.action.type);
   const payload = parsed.action.payload;
 
   if (!actionType || !ALLOWED_ACTION_TYPES.has(actionType) || !isPlainObject(payload)) {
-    return { valid: false, message: 'Invalid or unsupported action type.' };
+    return { valid: false, status: 400, message: 'Invalid or unsupported action type.' };
   }
 
   const payloadShopId = sanitizeText(payload.shopId);
@@ -73,8 +90,13 @@ function validateAndNormalizeBody(
     amount <= 0 ||
     amount > 10_000_000
   ) {
-    return { valid: false, message: 'Invalid action payload fields.' };
+    return { valid: false, status: 400, message: 'Invalid action payload fields.' };
   }
+
+  const approvalToken =
+    typeof parsed.approvalToken === 'string' && parsed.approvalToken.trim().length > 0
+      ? parsed.approvalToken.trim()
+      : undefined;
 
   return {
     valid: true,
@@ -92,38 +114,62 @@ function validateAndNormalizeBody(
           },
         },
       },
+      approvalToken,
     },
   };
 }
 
-export async function POST(request: NextRequest) {
+async function handleExecuteActionPost(
+  request: Request,
+  deps?: { authVerifier?: NextAuthVerifierDeps; execute?: typeof executeAction },
+): Promise<NextResponse> {
   try {
-    // 1. Derive actor strictly from verified Firebase ID token + Firestore users/{uid}.
-    //    NEVER trust request.body.actor or client-supplied role/shopId.
-    const authCtx = await verifyNextRequestAuth(request);
+    // 1. Verify Firebase ID token & 5-tier custom claims. Default deny on failure.
+    const authCtx = await verifyNextRequestAuth(request, deps?.authVerifier);
 
     const body = await request.json().catch(() => null);
     const validated = validateAndNormalizeBody(body);
     if (!validated.valid) {
       return NextResponse.json(
         { success: false, message: validated.message },
-        { status: 400 },
+        { status: validated.status },
       );
     }
 
-    const targetShopId = validated.data.action!.payload!.shopId!;
+    const action = validated.data.action!;
+    const targetShopId = action.payload!.shopId!;
 
-    // 2. Enforce strict tenant isolation & role check server-side
-    if (authCtx.role === 'franchise_admin') {
+    // 2. Enforce 5-tier RBAC permissions
+    if (action.type === 'ADD_LEDGER_ENTRY' && !hasPermission(authCtx.role, 'ledger:propose')) {
       return NextResponse.json(
-        { success: false, message: 'Franchise admins cannot execute shop mutations.' },
+        {
+          success: false,
+          code: 'FORBIDDEN',
+          message: `Role "${authCtx.role}" is not authorized to propose or mutate financial ledgers.`,
+        },
         { status: 403 },
       );
     }
 
-    if (authCtx.role !== 'super_admin' && authCtx.shopId !== targetShopId) {
+    if (action.type === 'SEND_REMINDER' && !hasPermission(authCtx.role, 'whatsapp:send')) {
       return NextResponse.json(
-        { success: false, message: 'Forbidden: cross-tenant action denied.' },
+        {
+          success: false,
+          code: 'FORBIDDEN',
+          message: `Role "${authCtx.role}" is not authorized to send reminders.`,
+        },
+        { status: 403 },
+      );
+    }
+
+    // 3. Enforce strict tenant isolation
+    if (authCtx.role !== 'super_admin' && authCtx.tenantId !== targetShopId) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'CROSS_TENANT_DENIED',
+          message: 'Forbidden: cross-tenant action denied.',
+        },
         { status: 403 },
       );
     }
@@ -131,11 +177,25 @@ export async function POST(request: NextRequest) {
     const verifiedActor = {
       id: authCtx.uid,
       role: authCtx.role,
-      shopId: authCtx.shopId ?? undefined,
+      tenantId: authCtx.tenantId ?? undefined,
+      shopId: authCtx.tenantId ?? undefined,
     };
 
-    const result = await executeAction(validated.data.action, verifiedActor);
-    return NextResponse.json(result, { status: result.success ? 200 : 400 });
+    const runner = deps?.execute ?? executeAction;
+    const result = await runner(
+      action,
+      verifiedActor,
+      undefined,
+      { approvalToken: validated.data.approvalToken },
+    );
+
+    const statusCode = result.success
+      ? 200
+      : result.code === 'FORBIDDEN' || result.code === 'APPROVAL_REQUIRED'
+        ? 403
+        : 400;
+
+    return NextResponse.json(result, { status: statusCode });
   } catch (error) {
     if (error instanceof NextAuthError) {
       return NextResponse.json(
@@ -149,4 +209,8 @@ export async function POST(request: NextRequest) {
       { status: 500 },
     );
   }
+}
+
+export async function POST(request: NextRequest) {
+  return handleExecuteActionPost(request);
 }

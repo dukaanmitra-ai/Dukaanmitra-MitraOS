@@ -32,9 +32,11 @@ const OnboardingInputSchema = z
 
 export type ValidatedOnboardingInput = z.infer<typeof OnboardingInputSchema>;
 
+import type { MvpRole } from "../../services/adapters/types";
+
 export interface ProvisionedShopResult {
   shopId: string;
-  role: "owner" | "super_admin" | "franchise_admin" | "staff";
+  role: MvpRole;
   alreadyProvisioned: boolean;
   shop: {
     id: string;
@@ -92,13 +94,14 @@ function createFirestoreOnboardingStore(): OnboardingStoreAdapter {
           );
           if (existingShopSnap.exists) {
             const shopData = existingShopSnap.data() ?? {};
-            const currentRole =
+            const currentRole: MvpRole =
               existingUser?.role === "super_admin" ||
-              existingUser?.role === "franchise_admin" ||
-              existingUser?.role === "staff" ||
-              existingUser?.role === "owner"
+              existingUser?.role === "sales_rep" ||
+              existingUser?.role === "delivery_lead" ||
+              existingUser?.role === "finance" ||
+              existingUser?.role === "client"
                 ? existingUser.role
-                : "owner";
+                : "client";
             return {
               shopId: existingShopId,
               role: currentRole,
@@ -120,11 +123,11 @@ function createFirestoreOnboardingStore(): OnboardingStoreAdapter {
         const now = new Date();
         const trialEndsAt = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
 
-        // Preserve existing approved role if already set, otherwise assign least-privilege shop owner
-        const assignedRole =
-          existingUser?.role === "super_admin" || existingUser?.role === "franchise_admin"
+        // Preserve existing approved role if already set, otherwise assign least-privilege client tier
+        const assignedRole: MvpRole =
+          existingUser?.role === "super_admin" || existingUser?.role === "finance"
             ? existingUser.role
-            : "owner";
+            : "client";
 
         const shopDoc = {
           id: shopId,
