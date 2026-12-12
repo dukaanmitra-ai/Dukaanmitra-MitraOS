@@ -79,6 +79,7 @@ def init_db():
           updated_at TEXT NOT NULL, FOREIGN KEY(business_id) REFERENCES businesses(id)
         );
         CREATE INDEX IF NOT EXISTS idx_products_business ON products(business_id);
+        CREATE INDEX IF NOT EXISTS idx_products_low_stock ON products(business_id) WHERE quantity <= reorder_level;
         CREATE TABLE IF NOT EXISTS stock_movements(
           id TEXT PRIMARY KEY, business_id TEXT NOT NULL, product_id TEXT NOT NULL,
           delta REAL NOT NULL, reason TEXT NOT NULL, actor_id TEXT,
