@@ -135,14 +135,15 @@ model Store {
   createdAt   DateTime          @default(now())
   updatedAt   DateTime          @updatedAt
 
-  products        Product[]
-  stockMovements  StockMovement[]
-  mediaAssets     MediaAsset[]
-  annotations     Annotation[]
-  knowledgeDocs   KnowledgeDoc[]
-  sales           Sale[]
-  userRoles       UserRole[]
-  ledgerApprovals LedgerApproval[]
+  products         Product[]
+  stockMovements   StockMovement[]
+  mediaAssets      MediaAsset[]
+  annotations      Annotation[]
+  knowledgeDocs    KnowledgeDoc[]
+  sales            Sale[]
+  userRoles        UserRole[]
+  ledgerApprovals  LedgerApproval[]
+  operationalLoops OperationalLoop[]
 
   @@index([templateId])
   @@index([type])
@@ -327,4 +328,98 @@ model KnowledgeDoc {
   updatedAt DateTime @updatedAt
 
   @@index([storeId, kind])
+}
+
+// ─── Operational Loops & Signed n8n Bridge ──────────────────────────────────
+
+model N8nWebhookTarget {
+  id           String   @id @default(cuid())
+  storeId      String?
+  name         String
+  url          String // HTTPS-only, validated against workspace host allowlist
+  host         String
+  allowedHosts String[] @default([])
+  signingKeyId String   @default("default")
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  loops OperationalLoop[]
+
+  @@index([storeId])
+  @@index([host])
+}
+
+model OperationalLoop {
+  id                           String            @id @default(cuid())
+  storeId                      String?
+  store                        Store?            @relation(fields: [storeId], references: [id])
+  name                         String
+  description                  String?
+  roleScope                    String // super_admin | finance | client | sales_rep | delivery_lead
+  domain                       String // finance | merchant | growth | delivery | platform
+  cronExpression               String // e.g. "0 21 * * *"
+  scheduleLabel                String? // human-readable e.g. "Daily 21:00 IST"
+  timezone                     String            @default("Asia/Kolkata")
+  status                       String            @default("ACTIVE") // ACTIVE | PAUSED | DRAFT | ERROR
+  promptTemplate               String?
+  guardrailPolicy              String            @default("Draft-only, no direct consumer mutations")
+  requiresApproval             Boolean           @default(true)
+  allowDirectConsumerMutation  Boolean           @default(false)
+  bullRepeatKey                String?
+  pausedAt                     DateTime?
+  lastRunAt                    DateTime?
+  webhookTargetId              String?
+  webhookTarget                N8nWebhookTarget? @relation(fields: [webhookTargetId], references: [id])
+  metadata                     Json?
+  createdBy                    String
+  createdAt                    DateTime          @default(now())
+  updatedAt                    DateTime          @updatedAt
+
+  runs      LoopRun[]
+  auditLogs LoopAuditLog[]
+
+  @@index([storeId])
+  @@index([roleScope])
+  @@index([domain])
+  @@index([status])
+}
+
+model LoopRun {
+  id              String          @id @default(cuid())
+  loopId          String
+  loop            OperationalLoop @relation(fields: [loopId], references: [id], onDelete: Cascade)
+  idempotencyKey  String          @unique
+  triggerType     String // SCHEDULED | MANUAL | MCP
+  triggeredBy     String
+  status          String          @default("QUEUED") // QUEUED | RUNNING | COMPLETED | FAILED | BLOCKED_BY_GUARDRAIL | CANCELLED
+  durationMs      Int?
+  requestPayload  Json?
+  responsePayload Json?
+  errorMessage    String?
+  guardrailReason String?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime        @default(now())
+
+  @@index([loopId, createdAt])
+  @@index([status])
+}
+
+model LoopAuditLog {
+  id        String           @id @default(cuid())
+  loopId    String?
+  loop      OperationalLoop? @relation(fields: [loopId], references: [id], onDelete: SetNull)
+  storeId   String?
+  actorUid  String
+  actorRole String
+  action    String // CREATE | UPDATE | TRIGGER | PAUSE | RESUME | DENIED | CALLBACK_VERIFIED | CALLBACK_REJECTED
+  allowed   Boolean          @default(true)
+  reason    String?
+  metadata  Json?
+  createdAt DateTime         @default(now())
+
+  @@index([loopId, createdAt])
+  @@index([actorRole, allowed])
+  @@index([storeId])
 }
