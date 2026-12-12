@@ -14,7 +14,7 @@ const firebaseConfig = {
   projectId: env.VITE_FIREBASE_PROJECT_ID || 'dukaanmitra-demo',
   storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || 'dukaanmitra-demo.appspot.com',
   messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || '000000000000',
-  appId: env.VITE_FIREBASE_APP_ID || '1:000000000000:web:demo',
+  appId: env.VITE_FIREBASE_APP_ID || '1:000000000000:web:0000000000000000000000',
 };
 
 // Initialize Firebase SDK

@@ -3,12 +3,13 @@
 FROM node:20-bookworm-slim AS core-builder
 WORKDIR /app
 COPY apps/core-engine/package*.json ./apps/core-engine/
+COPY apps/core-engine/prisma ./apps/core-engine/prisma
 RUN npm --prefix apps/core-engine ci
 COPY apps/core-engine ./apps/core-engine
 RUN npm --prefix apps/core-engine run prisma:generate && npm --prefix apps/core-engine run build
 
 # Stage 2: Unified Production Runner (Node.js + Python 3.11)
-FROM python:3.11-slim AS runner
+FROM python:3.11-slim-bookworm AS runner
 WORKDIR /app
 
 # Install Node.js, SQLite3 and required build tools
