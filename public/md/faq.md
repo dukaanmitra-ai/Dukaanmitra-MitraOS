@@ -9,8 +9,8 @@ DukaanMitra was founded by **Amit Sharma** (Dev Kanpur), an Indian software engi
 ### Q3. Kya DukaanMitra free hai?
 Haan, DukaanMitra ka Starter plan ₹0/month (Free Forever) hai. Unlimited Voice Munim AI, inventory alerts, aur automated UPI reminders ke liye Growth plan ₹299/month se shuru hota hai.
 
-### Q4. Can I use DukaanMitra on PC / Desktop without downloading software?
-Yes. You can open `https://dukaanmitra.in/dashboard` on any Windows PC, Mac, or Chromebook browser, or use WhatsApp Web directly—no desktop installer needed.
+### Q4. Can I use DukaanMitra on PC / Desktop?
+Yes. You can download and install the official signed Windows desktop installer (`.exe` with SHA-256 verification) from GitHub Releases for a native desktop window, or open `https://dukaanmitra.in/dashboard` on any Windows PC, Mac, or Chromebook browser, or use WhatsApp Web directly.
 
 ### Q5. Kya mera shop data safe aur private rehta hai?
 Haan. Har shop ka ledger isolated encrypted cloud storage mein store hota hai aur sirf verified store owner account se access hota hai.
