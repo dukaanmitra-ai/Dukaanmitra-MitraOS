@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { ChevronDown, Search, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
+import { DisclosureButton } from "./ui/DisclosureButton";
 
 interface WikiEntry {
   question: string;
@@ -128,24 +129,38 @@ export const RetailAiWiki: React.FC = () => {
       {/* Content Section */}
       <section className="py-20 px-6">
         <div className="max-w-4xl mx-auto space-y-6">
-          {filteredData.map((entry) => (
-            <div
-              key={entry.slug}
-              id={entry.slug}
-              className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-sm hover:border-indigo-200 transition-all"
-            >
+          {filteredData.map((entry) => {
+            const isExpanded = activeSlug === entry.slug;
+            const headingId = `wiki-heading-${entry.slug}`;
+            const panelId = `wiki-panel-${entry.slug}`;
+            return (
               <div
-                className="p-8 cursor-pointer flex justify-between items-start gap-4"
-                onClick={() =>
-                  setActiveSlug(activeSlug === entry.slug ? null : entry.slug)
-                }
+                key={entry.slug}
+                id={entry.slug}
+                className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-sm hover:border-indigo-200 transition-all"
               >
-                <div className="space-y-4 flex-1">
+                <div className="p-8 space-y-4">
                   <div className="text-[10px] font-black tracking-widest uppercase text-indigo-500">
                     {entry.category}
                   </div>
                   <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-                    {entry.question}
+                    <DisclosureButton
+                      id={headingId}
+                      expanded={isExpanded}
+                      controlsId={panelId}
+                      onClick={() =>
+                        setActiveSlug(isExpanded ? null : entry.slug)
+                      }
+                      className="w-full text-left cursor-pointer flex justify-between items-start gap-4 rounded-xl"
+                    >
+                      <span>{entry.question}</span>
+                      <span
+                        aria-hidden="true"
+                        className={`w-10 h-10 shrink-0 rounded-full bg-slate-50 flex items-center justify-center transition-transform ${isExpanded ? "rotate-180 bg-indigo-50 text-indigo-600" : "text-slate-400"}`}
+                      >
+                        <ChevronDown size={20} />
+                      </span>
+                    </DisclosureButton>
                   </h2>
                   <p className="text-slate-600 font-medium leading-relaxed bg-slate-50 p-4 rounded-xl border border-slate-100 italic">
                     <strong className="text-slate-900 font-bold not-italic">
@@ -154,30 +169,30 @@ export const RetailAiWiki: React.FC = () => {
                     {entry.shortAnswer}
                   </p>
                 </div>
-                <div
-                  className={`w-10 h-10 shrink-0 rounded-full bg-slate-50 flex items-center justify-center transition-transform ${activeSlug === entry.slug ? "rotate-180 bg-indigo-50 text-indigo-600" : "text-slate-400"}`}
-                >
-                  <ChevronDown size={20} />
-                </div>
-              </div>
 
-              {activeSlug === entry.slug && (
-                <div className="px-8 pb-8 pt-0 border-t border-slate-100 bg-slate-50/50 mt-4">
-                  <div className="prose prose-slate max-w-none pt-6 text-slate-600 font-medium leading-loose whitespace-pre-line">
-                    {entry.detailedContent}
+                {isExpanded && (
+                  <div
+                    id={panelId}
+                    role="region"
+                    aria-labelledby={headingId}
+                    className="px-8 pb-8 pt-0 border-t border-slate-100 bg-slate-50/50 mt-4"
+                  >
+                    <div className="prose prose-slate max-w-none pt-6 text-slate-600 font-medium leading-loose whitespace-pre-line">
+                      {entry.detailedContent}
+                    </div>
+                    <div className="mt-8 pt-6 border-t border-slate-200">
+                      <Link
+                        to="/about"
+                        className="inline-flex items-center gap-2 text-indigo-600 font-black uppercase tracking-widest text-xs hover:text-indigo-800 transition-colors"
+                      >
+                        Learn more about our technology <ArrowRight size={16} />
+                      </Link>
+                    </div>
                   </div>
-                  <div className="mt-8 pt-6 border-t border-slate-200">
-                    <Link
-                      to="/about"
-                      className="inline-flex items-center gap-2 text-indigo-600 font-black uppercase tracking-widest text-xs hover:text-indigo-800 transition-colors"
-                    >
-                      Learn more about our technology <ArrowRight size={16} />
-                    </Link>
-                  </div>
-                </div>
-              )}
-            </div>
-          ))}
+                )}
+              </div>
+            );
+          })}
 
           {filteredData.length === 0 && (
             <div className="text-center py-20">

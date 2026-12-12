@@ -32,32 +32,23 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
 
-    function isSuperAdmin() {
-      return isAuthenticated() && userProfileExists() && getUserProfile().data.role == 'super_admin';
-    }
-    
-    function isFranchiseAdmin() {
-        return isAuthenticated() && userProfileExists() && getUserProfile().data.role == 'franchise_admin';
+    function hasValidClaims() {
+      return isAuthenticated() &&
+        request.auth.token.tierVersion == 1 &&
+        request.auth.token.status == 'active' &&
+        request.auth.token.role in ['super_admin', 'sales_rep', 'delivery_lead', 'finance', 'client'];
     }
 
-    function isShopMember(shopId) {
-        if (!isAuthenticated() || !userProfileExists()) {
-            return false;
-        }
-        let profile = getUserProfile().data;
-        return profile.status == 'active' &&
-               profile.shopId == shopId &&
-               (profile.role == 'owner' || profile.role == 'staff');
+    function isSuperAdmin() {
+      return hasValidClaims() && request.auth.token.role == 'super_admin';
     }
-    
-    function isShopOwner(shopId) {
-        if (!isAuthenticated() || !userProfileExists()) {
-            return false;
-        }
-        let profile = getUserProfile().data;
-        return profile.status == 'active' &&
-               profile.shopId == shopId &&
-               profile.role == 'owner';
+
+    function isFinance() {
+      return hasValidClaims() && request.auth.token.role == 'finance';
+    }
+
+    function belongsToTenant(shopId) {
+      return hasValidClaims() && request.auth.token.tenantId == shopId;
     }
 
 

@@ -9,11 +9,7 @@ export type LoopRole =
   | 'finance'
   | 'client';
 
-export type CoreRole =
-  | LoopRole
-  | 'owner'
-  | 'staff'
-  | 'franchise_admin';
+export type CoreRole = LoopRole;
 
 export interface CoreAuthContext {
   readonly uid: string;
@@ -33,14 +29,9 @@ const VALID_ROLES = new Set<CoreRole>([
   'delivery_lead',
   'finance',
   'client',
-  'owner',
-  'staff',
-  'franchise_admin',
 ]);
 
 export function normalizeToLoopRole(role: CoreRole): LoopRole {
-  if (role === 'owner' || role === 'staff') return 'client';
-  if (role === 'franchise_admin') return 'delivery_lead';
   return role;
 }
 
@@ -184,18 +175,6 @@ export function requireStoreAccess(
       return;
     }
 
-    if (ctx.role === 'franchise_admin') {
-      if (options.allowFranchiseRead && !options.requireOwner) {
-        next();
-        return;
-      }
-      res.status(403).json({
-        success: false,
-        error: 'Franchise admin is not authorized for store mutations.',
-      });
-      return;
-    }
-
     const allowedStore = ctx.storeId || ctx.shopId;
     if (!allowedStore || allowedStore !== targetStoreId) {
       res.status(403).json({
@@ -205,10 +184,10 @@ export function requireStoreAccess(
       return;
     }
 
-    if (options.requireOwner && ctx.role !== 'owner') {
+    if (options.requireOwner && ctx.role !== 'client' && ctx.role !== 'finance') {
       res.status(403).json({
         success: false,
-        error: 'Forbidden: shop owner role is required.',
+        error: 'Forbidden: authorized store role is required.',
       });
       return;
     }
@@ -262,10 +241,10 @@ export function requireProductStoreAccess(
         return;
       }
 
-      if (options.requireOwner && ctx.role !== 'owner') {
+      if (options.requireOwner && ctx.role !== 'client') {
         res.status(403).json({
           success: false,
-          error: 'Forbidden: shop owner role is required.',
+          error: 'Forbidden: shop owner (client) role is required.',
         });
         return;
       }
