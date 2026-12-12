@@ -161,13 +161,13 @@ jobs:
       - name: Install Python Dependencies
         run: |
           cd apps/ai-services
-          pip install -r requirements.txt pytest httpx
+          pip install -r requirements.txt
 
       - name: Build Core Engine
         run: npm --prefix apps/core-engine run build
 
-      - name: Run TypeScript Vitest Security, Groq, Forecast & n8n Tests
-        run: npx vitest run
+      - name: Run TypeScript Vitest RBAC, Security, Groq, Forecast & n8n Tests
+        run: npm test
 
       - name: Run Python AI Services & RBAC Tests
         run: |

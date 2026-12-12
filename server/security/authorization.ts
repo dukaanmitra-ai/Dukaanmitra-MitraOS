@@ -8,6 +8,7 @@ import {
 import type { AuthenticatedRequest, ServerAuthContext } from "./authContext";
 import { ServerSecurityError } from "./firebaseAdmin";
 import { sendSafeError } from "./guards";
+import { resolveCanonicalRole } from "./rbacContract";
 
 export type PlatformPermission =
   | "shop:read"
@@ -108,6 +109,14 @@ export const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPerm
   ]),
 };
 
+export function getRolePermissions(role: MvpRole): ReadonlySet<PlatformPermission> {
+  const canonical = resolveCanonicalRole(role);
+  if (!canonical) {
+    return new Set<PlatformPermission>();
+  }
+  return ROLE_PERMISSIONS[canonical] ?? new Set<PlatformPermission>();
+}
+
 export function requireAuthenticatedUser(
   ctx: ServerAuthContext | undefined | null,
 ): ServerAuthContext {
@@ -157,8 +166,9 @@ export function requirePlatformAdmin(
   options: { superAdminOnly?: boolean } = {},
 ): ServerAuthContext {
   const active = requireActiveUser(ctx);
+  const canonical = active.canonicalRole ?? resolveCanonicalRole(active.role);
   if (options.superAdminOnly) {
-    if (active.role !== "super_admin") {
+    if (canonical !== "super_admin") {
       throw new ServerSecurityError(
         403,
         "FORBIDDEN",
@@ -192,7 +202,8 @@ export function requireShopMembership(
     );
   }
 
-  if (active.role === "super_admin") {
+  const canonical = active.canonicalRole ?? resolveCanonicalRole(active.role);
+  if (canonical === "super_admin") {
     return active;
   }
 
@@ -214,7 +225,8 @@ export function requireShopOwner(
   shopOwnerUid?: string | null,
 ): ServerAuthContext {
   const member = requireShopMembership(ctx, targetShopId);
-  if (member.role === "super_admin") {
+  const canonical = member.canonicalRole ?? resolveCanonicalRole(member.role);
+  if (canonical === "super_admin") {
     return member;
   }
   if (member.role !== "client") {
@@ -283,7 +295,7 @@ export function requirePermission(
   targetShopId?: string | null,
 ): ServerAuthContext {
   const active = requireActiveUser(ctx);
-  const allowed = ROLE_PERMISSIONS[active.role];
+  const allowed = getRolePermissions(active.role);
   if (!allowed || !allowed.has(permission)) {
     throw new ServerSecurityError(
       403,

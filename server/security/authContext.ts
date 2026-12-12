@@ -1,6 +1,6 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import type { DecodedIdToken } from "firebase-admin/auth";
-import type { MvpRole } from "../../services/adapters/types";
+import type { CanonicalRole, MvpRole } from "../../services/adapters/types";
 import {
   CANONICAL_ROLES,
   TIER_VERSION,
@@ -9,6 +9,7 @@ import {
 } from "../../packages/rbac-policy/index";
 import { getFirebaseAdmin, ServerSecurityError } from "./firebaseAdmin";
 import { recordSecurityAudit, sendSafeError, type AuditSink } from "./guards";
+import { resolveCanonicalRole } from "./rbacContract";
 
 export interface AuthoritativeUserDoc {
   uid?: string;
@@ -31,6 +32,7 @@ export interface ServerAuthContext {
   readonly uid: string;
   readonly email: string;
   readonly role: MvpRole;
+  readonly canonicalRole: CanonicalRole;
   readonly status: "active" | "pending" | "suspended";
   readonly tenantId: string | null;
   readonly shopId: string | null;
@@ -53,7 +55,6 @@ export interface AuthVerificationDeps {
 }
 
 export const ALLOWED_ROLES = new Set<MvpRole>(CANONICAL_ROLES);
-
 function normalizeTimestampMs(value: unknown): number | null {
   if (value === null || value === undefined) return null;
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -71,9 +72,16 @@ function normalizeTimestampMs(value: unknown): number | null {
   return null;
 }
 
-function normalizeRole(raw: unknown): MvpRole {
+function normalizeRole(raw: unknown): { role: MvpRole; canonicalRole: CanonicalRole } {
   if (isCanonicalRole(raw) && ALLOWED_ROLES.has(raw)) {
-    return raw;
+    return { role: raw, canonicalRole: raw };
+  }
+  const canonicalRole = resolveCanonicalRole(raw);
+  if (typeof raw === "string" && canonicalRole !== null) {
+    return {
+      role: raw.trim().toLowerCase() as MvpRole,
+      canonicalRole,
+    };
   }
   throw new ServerSecurityError(
     403,
@@ -213,6 +221,7 @@ export async function verifyBearerAuthContext(
         uid: decoded.uid,
         email: typeof decoded.email === "string" ? decoded.email : "",
         role,
+        canonicalRole: role,
         status,
         tenantId,
         shopId: tenantId,
@@ -227,6 +236,7 @@ export async function verifyBearerAuthContext(
         uid: decoded.uid,
         email: typeof decoded.email === "string" ? decoded.email : "",
         role: "client" as MvpRole,
+        canonicalRole: "client" as CanonicalRole,
         status: "active" as const,
         tenantId: null,
         shopId: null,
@@ -243,9 +253,10 @@ export async function verifyBearerAuthContext(
     );
   }
 
-  const role = tokenClaimsCheck.valid
-    ? tokenClaimsCheck.claims.role
+  const resolvedRole = tokenClaimsCheck.valid
+    ? { role: tokenClaimsCheck.claims.role as MvpRole, canonicalRole: tokenClaimsCheck.claims.role as CanonicalRole }
     : normalizeRole(profile.role);
+  const { role, canonicalRole } = resolvedRole;
   const status = tokenClaimsCheck.valid
     ? tokenClaimsCheck.claims.status
     : normalizeStatus(profile.status);
@@ -314,6 +325,7 @@ export async function verifyBearerAuthContext(
           ? decoded.email
           : "",
     role,
+    canonicalRole,
     status,
     tenantId,
     shopId: tenantId,

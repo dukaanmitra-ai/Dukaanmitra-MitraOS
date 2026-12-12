@@ -85,12 +85,28 @@ def test_rbac_five_tier_and_legacy_roles():
         assert denied_res.allowed is False
         assert denied_res.approval_required is False
 
-    # Operations can invoke procurement but not credit_recovery
-    ops_ok = evaluate_request("procurement", "Compare Maggi wholesale rates", role="operations")
-    assert ops_ok.allowed is True
-    ops_denied = evaluate_request("credit_recovery", "Summarize overdue reminders", role="operations")
-    assert ops_denied.allowed is False
-    assert ops_denied.approval_required is False
+    # Operations and delivery_lead can invoke procurement but not credit_recovery
+    for role in ("operations", "delivery_lead"):
+        ops_ok = evaluate_request("procurement", "Compare Maggi wholesale rates", role=role)
+        assert ops_ok.allowed is True
+        ops_denied = evaluate_request("credit_recovery", "Summarize overdue reminders", role=role)
+        assert ops_denied.allowed is False
+        assert ops_denied.approval_required is False
+
+    # sales_rep can invoke inventory/marketing/shopping but not pricing/procurement/credit_recovery
+    sales_ok = evaluate_request("inventory", "Show slow moving stock", role="sales_rep")
+    assert sales_ok.allowed is True
+    sales_denied = evaluate_request("pricing", "Analyze margins on cooking oil", role="sales_rep")
+    assert sales_denied.allowed is False
+    assert sales_denied.approval_required is False
+
+    # client can only invoke shopping, never inventory/pricing/procurement/credit_recovery
+    client_ok = evaluate_request("shopping", "Find Basmati rice deals", role="client")
+    assert client_ok.allowed is True
+    for restricted_agent in ("inventory", "pricing", "procurement", "credit_recovery"):
+        client_denied = evaluate_request(restricted_agent, "Show data", role="client")
+        assert client_denied.allowed is False
+        assert client_denied.approval_required is False
 
 def test_deny_by_default_for_unauthorized_roles():
     for role in ("viewer", "auditor", "guest", "bot", "unknown_role", ""):

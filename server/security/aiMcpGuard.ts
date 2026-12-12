@@ -158,7 +158,7 @@ export const AI_TOOL_REGISTRY: Readonly<Record<string, RegisteredAiTool>> = Obje
   add_ledger_entry_proposal: {
     name: "add_ledger_entry_proposal",
     access: "write",
-    allowedRoles: new Set<MvpRole>(["owner", "staff", "super_admin"]),
+    allowedRoles: new Set<MvpRole>(["client", "sales_rep", "delivery_lead", "finance", "super_admin"]),
     requiresHumanApproval: true,
     maxCallsPerMinute: 20,
     schema: z
@@ -270,7 +270,8 @@ export async function authorizeAndExecuteAiTool(params: {
   }
 
   // Role authorization derived strictly from verified AuthContext
-  if (!tool.allowedRoles.has(active.role)) {
+  const effectiveRole = active.canonicalRole ?? active.role;
+  if (!tool.allowedRoles.has(effectiveRole)) {
     await recordSecurityAudit(
       {
         actorId: active.uid,

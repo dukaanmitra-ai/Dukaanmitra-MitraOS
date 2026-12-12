@@ -12,7 +12,8 @@
     "lint": "eslint .",
     "i18n-audit": "python3 scripts/i18n-checker.py",
     "heading-audit": "node scripts/validate-headings.js",
-    "test": "vitest",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "predeploy": "npm run build",
     "deploy": "gh-pages -d dist",
     "start": "node dist/server.cjs"
