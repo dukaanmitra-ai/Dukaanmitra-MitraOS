@@ -31,7 +31,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       secondary:
         "bg-slate-900 text-white hover:bg-slate-800 shadow-lg shadow-slate-200 focus-visible:ring-slate-900",
       outline:
-        "border-[3px] border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300 focus-visible:ring-indigo-600",
+        "border-[3px] border-slate-500 text-slate-700 hover:bg-slate-50 hover:border-slate-700 focus-visible:ring-indigo-600",
       ghost:
         "text-slate-600 hover:bg-slate-100 focus-visible:ring-indigo-600",
       danger:

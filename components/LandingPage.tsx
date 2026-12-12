@@ -29,6 +29,13 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+  DialogClose,
+} from "./ui/Dialog";
 import parchiScanImg from "../src/assets/images/parchi_handwritten_scan_1795748117883.jpg";
 import storeDemoHeroImg from "../src/assets/images/kirana_store_demo_hero_1795748117036.jpg";
 import merchantJaipurImg from "../src/assets/images/merchant_jaipur_portrait_1795748116743.jpg";
@@ -1095,7 +1102,7 @@ const LandingPage: React.FC = () => {
                 <span
                   className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
                     billingCycle === "annual"
-                      ? "bg-white/20 text-white"
+                      ? "bg-on-primary-fixed-variant text-white"
                       : "bg-tertiary/15 text-tertiary"
                   }`}
                 >
@@ -1487,123 +1494,121 @@ const LandingPage: React.FC = () => {
       </section>
 
       {/* 13. INTERACTIVE 90-SECOND DEMO WALKTHROUGH MODAL */}
-      {demoModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="90-second interactive DukaanMitra walkthrough"
-          className="fixed inset-0 z-[250] flex items-center justify-center p-4"
+      <Dialog open={demoModalOpen} onOpenChange={setDemoModalOpen}>
+        <DialogContent
+          overlayClassName="z-[250] bg-[#0d131f]/75 backdrop-blur-xs"
+          className="z-[250] max-w-2xl rounded-3xl bg-surface-container-lowest text-on-surface shadow-2xl border border-outline-variant/30 overflow-hidden"
         >
-          <div
-            className="absolute inset-0 bg-[#0d131f]/75 backdrop-blur-xs"
-            onClick={() => setDemoModalOpen(false)}
-          />
-          <div className="relative z-10 w-full max-w-2xl rounded-3xl bg-surface-container-lowest text-on-surface shadow-2xl border border-outline-variant/30 overflow-hidden">
-            <div className="px-6 py-4 bg-[#0d131f] text-white flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <Play className="w-4 h-4 text-tertiary-fixed-dim fill-current" />
+          <div className="px-6 py-4 bg-[#0d131f] text-white flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <Play className="w-4 h-4 text-tertiary-fixed-dim fill-current" aria-hidden="true" />
+              <DialogTitle asChild>
                 <span className="text-sm font-extrabold">
                   90-Second Counter Walkthrough
                 </span>
-              </div>
+              </DialogTitle>
+              <DialogDescription className="sr-only">
+                90-second interactive DukaanMitra walkthrough
+              </DialogDescription>
+            </div>
+            <DialogClose asChild>
               <button
                 type="button"
                 aria-label="Close demo modal"
-                onClick={() => setDemoModalOpen(false)}
                 className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-5 h-5" aria-hidden="true" />
               </button>
+            </DialogClose>
+          </div>
+
+          <div className="p-6 space-y-5">
+            {/* Step selector tabs */}
+            <div className="grid grid-cols-3 gap-2">
+              {DEMO_STEPS.map((step, idx) => (
+                <button
+                  key={step.time}
+                  type="button"
+                  onClick={() => setDemoStep(idx)}
+                  className={`p-3 rounded-xl text-left border transition-colors cursor-pointer ${
+                    demoStep === idx
+                      ? "bg-primary/10 border-primary text-primary"
+                      : "bg-surface-container-low border-outline-variant/25 text-on-surface-variant hover:text-on-surface"
+                  }`}
+                >
+                  <p className="font-grotesk text-[11px] font-bold tabular-nums">
+                    {step.time}
+                  </p>
+                  <p className="text-xs font-extrabold mt-0.5 line-clamp-1">
+                    Step {idx + 1}
+                  </p>
+                </button>
+              ))}
             </div>
 
-            <div className="p-6 space-y-5">
-              {/* Step selector tabs */}
-              <div className="grid grid-cols-3 gap-2">
-                {DEMO_STEPS.map((step, idx) => (
-                  <button
-                    key={step.time}
-                    type="button"
-                    onClick={() => setDemoStep(idx)}
-                    className={`p-3 rounded-xl text-left border transition-colors cursor-pointer ${
-                      demoStep === idx
-                        ? "bg-primary/10 border-primary text-primary"
-                        : "bg-surface-container-low border-outline-variant/25 text-on-surface-variant hover:text-on-surface"
-                    }`}
-                  >
-                    <p className="font-grotesk text-[11px] font-bold tabular-nums">
-                      {step.time}
-                    </p>
-                    <p className="text-xs font-extrabold mt-0.5 line-clamp-1">
-                      Step {idx + 1}
-                    </p>
-                  </button>
-                ))}
+            {/* Active step visual + details */}
+            <div className="rounded-2xl bg-surface p-5 border border-outline-variant/25 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-grotesk text-xs font-bold px-2.5 py-1 rounded-md bg-tertiary/10 text-tertiary">
+                  {DEMO_STEPS[demoStep].metric}
+                </span>
+                <span className="font-grotesk text-xs text-on-surface-variant tabular-nums">
+                  Chapter {demoStep + 1} of {DEMO_STEPS.length}
+                </span>
               </div>
-
-              {/* Active step visual + details */}
-              <div className="rounded-2xl bg-surface p-5 border border-outline-variant/25 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-grotesk text-xs font-bold px-2.5 py-1 rounded-md bg-tertiary/10 text-tertiary">
-                    {DEMO_STEPS[demoStep].metric}
-                  </span>
-                  <span className="font-grotesk text-xs text-on-surface-variant tabular-nums">
-                    Chapter {demoStep + 1} of {DEMO_STEPS.length}
-                  </span>
-                </div>
-                <h3 className="text-xl font-extrabold text-on-surface">
-                  {DEMO_STEPS[demoStep].title}
-                </h3>
-                <p className="text-sm text-on-surface-variant leading-relaxed">
-                  {DEMO_STEPS[demoStep].detail}
-                </p>
-                <div className="rounded-xl overflow-hidden aspect-[16/9] bg-slate-900 border border-outline-variant/25">
-                  <img
-                    src={demoStep === 0 ? parchiScanImg : storeDemoHeroImg}
-                    alt={DEMO_STEPS[demoStep].title}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                </div>
+              <h3 className="text-xl font-extrabold text-on-surface">
+                {DEMO_STEPS[demoStep].title}
+              </h3>
+              <p className="text-sm text-on-surface-variant leading-relaxed">
+                {DEMO_STEPS[demoStep].detail}
+              </p>
+              <div className="rounded-xl overflow-hidden aspect-[16/9] bg-slate-900 border border-outline-variant/25">
+                <img
+                  src={demoStep === 0 ? parchiScanImg : storeDemoHeroImg}
+                  alt={DEMO_STEPS[demoStep].title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
               </div>
+            </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={demoStep === 0}
-                    onClick={() => setDemoStep((s) => Math.max(0, s - 1))}
-                    className="px-4 py-2 rounded-xl border border-outline-variant/40 text-xs font-bold text-on-surface disabled:opacity-40 cursor-pointer"
-                  >
-                    Previous
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDemoStep((s) =>
-                        s < DEMO_STEPS.length - 1 ? s + 1 : 0,
-                      )
-                    }
-                    className="px-4 py-2 rounded-xl bg-surface-container-low text-xs font-bold text-primary hover:bg-surface-container cursor-pointer"
-                  >
-                    {demoStep < DEMO_STEPS.length - 1
-                      ? "Next Chapter"
-                      : "Replay from Start"}
-                  </button>
-                </div>
-
-                <Link
-                  to="/demo"
-                  onClick={() => setDemoModalOpen(false)}
-                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-container text-white text-xs sm:text-sm font-extrabold transition-colors"
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={demoStep === 0}
+                  onClick={() => setDemoStep((s) => Math.max(0, s - 1))}
+                  className="px-4 py-2 rounded-xl border border-outline-variant/40 text-xs font-bold text-on-surface disabled:opacity-40 cursor-pointer"
                 >
-                  Try Live WhatsApp Simulator
-                  <ArrowRight className="w-4 h-4" />
-                </Link>
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDemoStep((s) =>
+                      s < DEMO_STEPS.length - 1 ? s + 1 : 0,
+                    )
+                  }
+                  className="px-4 py-2 rounded-xl bg-surface-container-low text-xs font-bold text-primary hover:bg-surface-container cursor-pointer"
+                >
+                  {demoStep < DEMO_STEPS.length - 1
+                    ? "Next Chapter"
+                    : "Replay from Start"}
+                </button>
               </div>
+
+              <Link
+                to="/demo"
+                onClick={() => setDemoModalOpen(false)}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-container text-white text-xs sm:text-sm font-extrabold transition-colors"
+              >
+                Try Live WhatsApp Simulator
+                <ArrowRight className="w-4 h-4" />
+              </Link>
             </div>
           </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

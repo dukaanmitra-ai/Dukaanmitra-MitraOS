@@ -52,9 +52,14 @@
   --color-on-surface: #131b2e;
   --color-on-surface-variant: #3d4946;
   --color-outline: #6d7a77;
-  --color-outline-variant: #bdc9c5;
+  --color-outline-variant: #737f7c;
   --color-inverse-surface: #283044;
   --color-inverse-on-surface: #eef0ff;
+
+  /* WCAG 2.2 AA Semantic Contrast Tokens */
+  --color-text-muted: #475569;
+  --color-text-error: #be123c;
+  --color-border-control: #64748b;
 }
 
 :root {
@@ -150,14 +155,37 @@ h3 {
   z-index: 100;
 }
 .marquee {
-  animation: scroll 20s linear infinite;
+  animation: scroll 4.5s ease-out 1;
+}
+.marquee:hover,
+.marquee:focus-within {
+  animation-play-state: paused;
 }
 @keyframes scroll {
   0% {
-    transform: translateX(100%);
+    transform: translateX(12%);
   }
   100% {
-    transform: translateX(-100%);
+    transform: translateX(0%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .marquee {
+    animation: none !important;
+    transform: none !important;
   }
 }
 

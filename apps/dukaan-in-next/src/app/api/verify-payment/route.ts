@@ -101,9 +101,19 @@ export async function POST(request: NextRequest) {
           razorpayPaymentId: paymentId,
         });
 
+        const planMrrMap: Record<string, number> = {
+          free: 0,
+          basic: 1999,
+          pro: 4999,
+          enterprise: 9999,
+        };
+        const authoritativeMrr =
+          planMrrMap[authoritativePlan] ?? Math.round(Number(orderData.amount) || 0);
+
         transaction.update(shopRef, {
           status: 'active',
           plan: authoritativePlan,
+          mrr: authoritativeMrr,
           paid_till: newExpiryDate,
           updated_at: new Date(),
         });

@@ -107,11 +107,99 @@ function buildWhatsApp(catalogData, order) {
   ].filter(Boolean).join("\n");
 }
 
+function getHeader(headers, name) {
+  if (!headers || typeof headers !== "object") return "";
+  const lower = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lower) {
+      return Array.isArray(v) ? String(v[0] || "") : String(v || "");
+    }
+  }
+  return "";
+}
+
+async function proxyAiRequest({ method, pathname, query, body, headers }) {
+  const authHeader = getHeader(headers, "authorization").trim();
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return {
+      status: 401,
+      body: {
+        error: "Authentication required. Provide a valid Bearer ID token.",
+        code: "MISSING_AUTH_TOKEN",
+      },
+    };
+  }
+
+  const upstreamBase = String(
+    process.env.EXPRESS_API_BASE_URL ||
+      process.env.MITRA_API_BASE_URL ||
+      process.env.AI_API_BASE_URL ||
+      "",
+  )
+    .trim()
+    .replace(/\/+$/, "");
+
+  if (!upstreamBase) {
+    return {
+      status: 503,
+      body: {
+        error: "AI tool gateway upstream is not configured for this deployment.",
+        code: "AI_GATEWAY_NOT_CONFIGURED",
+      },
+    };
+  }
+
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(query || {})) {
+    if (v !== undefined && v !== null && String(v).length > 0) {
+      qs.set(k, String(v));
+    }
+  }
+  const targetUrl = upstreamBase + pathname + (qs.toString() ? "?" + qs.toString() : "");
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const upstreamRes = await fetch(targetUrl, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: authHeader,
+      },
+      ...(method === "POST" ? { body: JSON.stringify(body || {}) } : {}),
+      signal: controller.signal,
+    });
+
+    const text = await upstreamRes.text();
+    let parsed;
+    try {
+      parsed = text ? JSON.parse(text) : {};
+    } catch (_e) {
+      parsed = { error: text || "Upstream returned a non-JSON response." };
+    }
+    return { status: upstreamRes.status, body: parsed };
+  } catch (err) {
+    const isAbort = err && err.name === "AbortError";
+    return {
+      status: isAbort ? 504 : 502,
+      body: {
+        error: isAbort
+          ? "AI tool gateway request timed out."
+          : "Failed to reach AI tool gateway upstream.",
+        code: isAbort ? "REQUEST_TIMEOUT" : "AI_UPSTREAM_UNREACHABLE",
+      },
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function handle(req) {
   const method = (req.method || "GET").toUpperCase();
   const pathname = (req.pathname || "/").replace(/\/+$/, "") || "/";
   const query = req.query || {};
   const body = req.body || {};
+  const headers = req.headers || {};
 
   try {
     if (pathname === "/api" || pathname === "/api/") {
@@ -134,6 +222,9 @@ async function handle(req) {
             "GET /api/leads",
             "POST /api/orders",
             "GET /api/orders?biz=kirana&city=kanpur",
+            "POST /api/ai/tool",
+            "GET /api/ai/approvals",
+            "POST /api/ai/approvals/:ticketId/decision",
           ],
         },
       };
@@ -354,6 +445,21 @@ async function handle(req) {
           sample: history.slice(-5),
         },
       };
+    }
+
+    if (pathname === "/api/ai/tool") {
+      if (method !== "POST") return { status: 405, body: { error: "Use POST" } };
+      return proxyAiRequest({ method, pathname, query, body, headers });
+    }
+
+    if (pathname === "/api/ai/approvals") {
+      if (method !== "GET") return { status: 405, body: { error: "Use GET" } };
+      return proxyAiRequest({ method, pathname, query, body, headers });
+    }
+
+    if (/^\/api\/ai\/approvals\/[^/]+\/decision$/.test(pathname)) {
+      if (method !== "POST") return { status: 405, body: { error: "Use POST" } };
+      return proxyAiRequest({ method, pathname, query, body, headers });
     }
 
     return { status: 404, body: { error: "Not found: " + pathname } };
