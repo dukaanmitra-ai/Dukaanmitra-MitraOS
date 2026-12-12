@@ -337,6 +337,8 @@ describe("End-to-end 5-tier RBAC & cross-surface synchronization", () => {
   const sharedAuthDeps = buildMockAuthDeps({
     tokens: {
       tok_super: { uid: "u_super", email: "super@dukaanmitra.in" },
+      tok_owner_shopA: { uid: "u_owner_shopA", email: "owner@shopA.in" },
+      tok_owner_noshop: { uid: "u_owner_noshop", email: "noshop@dukaanmitra.in" },
       tok_finance: { uid: "u_finance", email: "finance@shopA.in" },
       tok_ops: { uid: "u_ops", email: "ops@shopA.in" },
       tok_support: { uid: "u_support", email: "support@shopA.in" },
@@ -348,6 +350,8 @@ describe("End-to-end 5-tier RBAC & cross-surface synchronization", () => {
     },
     users: {
       u_super: { uid: "u_super", role: "super_admin", status: "active", shopId: null },
+      u_owner_shopA: { uid: "u_owner_shopA", role: "owner", status: "active", shopId: "shop_A" },
+      u_owner_noshop: { uid: "u_owner_noshop", role: "owner", status: "active", shopId: null },
       u_finance: { uid: "u_finance", role: "finance", status: "active", shopId: "shop_A" },
       u_ops: { uid: "u_ops", role: "operations", status: "active", shopId: "shop_A" },
       u_support: { uid: "u_support", role: "support", status: "active", shopId: "shop_A" },
@@ -595,6 +599,120 @@ describe("End-to-end 5-tier RBAC & cross-surface synchronization", () => {
     const delBody = (await delRes.json()) as { ok: boolean; error: { code: string } };
     expect(delBody.ok).toBe(false);
     expect(delBody.error.code).toBe("LEDGER_IMMUTABLE");
+  });
+
+  it("prevents cross-tenant data leak on GET /api/khata/consumer/ledger for owner and finance roles", async () => {
+    const store = new DurableKhataLedgerStore(":memory:");
+    const srv = await startTestServer({
+      authDeps: sharedAuthDeps,
+      khataStore: store,
+      auditSink: () => undefined,
+    });
+
+    const ownerShopAClient = new KhataClient({
+      baseUrl: srv.baseUrl,
+      surface: "studio_web",
+      getAuthToken: () => "tok_owner_shopA",
+    });
+    const financeShopAClient = new KhataClient({
+      baseUrl: srv.baseUrl,
+      surface: "studio_web",
+      getAuthToken: () => "tok_finance",
+    });
+    const ownerNoShopClient = new KhataClient({
+      baseUrl: srv.baseUrl,
+      surface: "studio_web",
+      getAuthToken: () => "tok_owner_noshop",
+    });
+    const ownerShopBClient = new KhataClient({
+      baseUrl: srv.baseUrl,
+      surface: "studio_web",
+      getAuthToken: () => "tok_shopB",
+    });
+    const consumerClient = new KhataClient({
+      baseUrl: srv.baseUrl,
+      surface: "consumer_app",
+      getAuthToken: () => "tok_consumer_ramesh",
+    });
+    const superClient = new KhataClient({
+      baseUrl: srv.baseUrl,
+      surface: "api",
+      getAuthToken: () => "tok_super",
+    });
+
+    // Seed entries for Ramesh (9876543210) in both shop_A and shop_B
+    await ownerShopAClient.createEntry({
+      shopId: "shop_A",
+      customerPhone: "9876543210",
+      customerName: "Ramesh",
+      amount: 250,
+      items: "Shop A Tel",
+      type: "udhaar",
+    });
+    await ownerShopBClient.createEntry({
+      shopId: "shop_B",
+      customerPhone: "9876543210",
+      customerName: "Ramesh",
+      amount: 400,
+      items: "Shop B Chawal",
+      type: "udhaar",
+    });
+
+    // 1. owner & finance of shop_A requesting shopId=shop_B -> 403 TENANT_SCOPE_VIOLATION
+    await expect(
+      ownerShopAClient.getConsumerLedgerHistory({
+        customerPhone: "9876543210",
+        shopId: "shop_B",
+      }),
+    ).rejects.toMatchObject({ statusCode: 403, code: "TENANT_SCOPE_VIOLATION" });
+
+    await expect(
+      financeShopAClient.getConsumerLedgerHistory({
+        customerPhone: "9876543210",
+        shopId: "shop_B",
+      }),
+    ).rejects.toMatchObject({ statusCode: 403, code: "TENANT_SCOPE_VIOLATION" });
+
+    // 2. owner & finance of shop_A omitting shopId -> only shop_A entries (no shop_B leak)
+    const ownerHistory = await ownerShopAClient.getConsumerLedgerHistory({
+      customerPhone: "9876543210",
+    });
+    expect(ownerHistory.entries).toHaveLength(1);
+    expect(ownerHistory.entries.every((e) => e.shopId === "shop_A")).toBe(true);
+    expect(ownerHistory.shopBalances.map((s) => s.shopId)).toEqual(["shop_A"]);
+    expect(ownerHistory.totalOutstandingBalance).toBe(250);
+
+    const financeHistory = await financeShopAClient.getConsumerLedgerHistory({
+      customerPhone: "9876543210",
+    });
+    expect(financeHistory.entries).toHaveLength(1);
+    expect(financeHistory.entries.every((e) => e.shopId === "shop_A")).toBe(true);
+    expect(financeHistory.shopBalances.map((s) => s.shopId)).toEqual(["shop_A"]);
+    expect(financeHistory.totalOutstandingBalance).toBe(250);
+
+    // 3. owner with missing shopId -> 403 TENANT_SCOPE_VIOLATION
+    await expect(
+      ownerNoShopClient.getConsumerLedgerHistory({
+        customerPhone: "9876543210",
+      }),
+    ).rejects.toMatchObject({ statusCode: 403, code: "TENANT_SCOPE_VIOLATION" });
+
+    // 4. consumer (own verified phone) and super_admin can still view cross-shop history
+    const consumerHistory = await consumerClient.getConsumerLedgerHistory();
+    expect(consumerHistory.entries).toHaveLength(2);
+    expect(new Set(consumerHistory.entries.map((e) => e.shopId))).toEqual(
+      new Set(["shop_A", "shop_B"]),
+    );
+    expect(consumerHistory.totalOutstandingBalance).toBe(650);
+
+    const superHistory = await superClient.getConsumerLedgerHistory({
+      customerPhone: "9876543210",
+    });
+    expect(superHistory.entries).toHaveLength(2);
+    expect(new Set(superHistory.entries.map((e) => e.shopId))).toEqual(
+      new Set(["shop_A", "shop_B"]),
+    );
+    expect(superHistory.totalOutstandingBalance).toBe(650);
   });
 
   it("renders KhataWorkspacePanel parse preview/confirmation and ConsumerLedgerView", async () => {

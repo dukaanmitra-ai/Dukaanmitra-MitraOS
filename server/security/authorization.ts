@@ -305,14 +305,22 @@ export function requirePermission(
 }
 
 /**
- * Enforces self-scoped consumer ledger access:
- * - `consumer` role may ONLY read their own verified phone number's ledger history.
- * - `super_admin`, `finance`, and `owner` may query a specified customerPhone.
+ * Enforces consumer ledger access and tenant isolation:
+ * - `consumer` role may ONLY read their own verified phone number's ledger history (across shops or filtered by shopId).
+ * - `super_admin` may query any specified customerPhone across all shops or filtered by shopId.
+ * - Non-`super_admin`, non-`consumer` roles (`finance`, `owner`, etc.) are strictly scoped to their own `authContext.shopId`:
+ *   - If `requestedShopId` is provided and does not match `authContext.shopId`, rejects with 403 `TENANT_SCOPE_VIOLATION`.
+ *   - If `requestedShopId` is omitted, defaults `effectiveShopId` to `authContext.shopId` (rejecting with 403 if `authContext.shopId` is missing).
  */
 export function requireConsumerLedgerAccess(
   ctx: ServerAuthContext | undefined | null,
   requestedPhone?: string | null,
-): { authContext: ServerAuthContext; normalizedPhone: string } {
+  requestedShopId?: string | null,
+): {
+  authContext: ServerAuthContext;
+  normalizedPhone: string;
+  effectiveShopId: string | undefined;
+} {
   const active = requirePermission(ctx, "ledger:consumer:read");
   const normalizeDigits = (val: string | null | undefined): string => {
     const digits = (val ?? "").replace(/\D/g, "");
@@ -322,6 +330,8 @@ export function requireConsumerLedgerAccess(
   };
 
   const requestedNormalized = normalizeDigits(requestedPhone);
+  const cleanRequestedShopId =
+    typeof requestedShopId === "string" ? requestedShopId.trim() : "";
 
   if (active.role === "consumer") {
     const verifiedPhone = normalizeDigits(active.consumerPhone);
@@ -339,7 +349,11 @@ export function requireConsumerLedgerAccess(
         "Consumers can only access their own historical ledger entries.",
       );
     }
-    return { authContext: active, normalizedPhone: verifiedPhone };
+    return {
+      authContext: active,
+      normalizedPhone: verifiedPhone,
+      effectiveShopId: cleanRequestedShopId || undefined,
+    };
   }
 
   if (!/^\d{10}$/.test(requestedNormalized)) {
@@ -350,7 +364,37 @@ export function requireConsumerLedgerAccess(
     );
   }
 
-  return { authContext: active, normalizedPhone: requestedNormalized };
+  if (active.role === "super_admin") {
+    return {
+      authContext: active,
+      normalizedPhone: requestedNormalized,
+      effectiveShopId: cleanRequestedShopId || undefined,
+    };
+  }
+
+  const assignedShopId =
+    typeof active.shopId === "string" ? active.shopId.trim() : "";
+  if (!assignedShopId) {
+    throw new ServerSecurityError(
+      403,
+      "TENANT_SCOPE_VIOLATION",
+      "Shop scope is required to access consumer ledger entries.",
+    );
+  }
+
+  if (cleanRequestedShopId && cleanRequestedShopId !== assignedShopId) {
+    throw new ServerSecurityError(
+      403,
+      "TENANT_SCOPE_VIOLATION",
+      "You are not authorized to access consumer ledger entries for another shop.",
+    );
+  }
+
+  return {
+    authContext: active,
+    normalizedPhone: requestedNormalized,
+    effectiveShopId: assignedShopId,
+  };
 }
 
 // ----------------------------------------------------------------------------

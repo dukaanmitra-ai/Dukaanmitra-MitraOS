@@ -251,3 +251,88 @@ def test_five_tier_rbac_and_immutability(khata_client):
     del_res = client.delete("/api/v1/khata/entries/kh_fake123", headers=super_h)
     assert del_res.status_code == 403
     assert del_res.json()["error"]["code"] == "LEDGER_IMMUTABLE"
+
+
+def test_consumer_ledger_cross_tenant_isolation(khata_client):
+    client, _auth_header = khata_client
+
+    owner_a_h = _auth_header("u_owner_a", "owner", "shop_A")
+    finance_a_h = _auth_header("u_fin_a", "finance", "shop_A")
+    owner_noshop_h = _auth_header("u_owner_noshop", "owner", "")
+    owner_b_h = _auth_header("u_owner_b", "owner", "shop_B")
+    consumer_h = _auth_header("u_consumer_1", "consumer", "")
+    super_h = _auth_header("u_super", "super_admin", "")
+
+    # Seed entries for Ramesh (9876543210) in both shop_A and shop_B
+    r_a = client.post(
+        "/api/v1/khata/entries",
+        headers=owner_a_h,
+        json={
+            "shopId": "shop_A",
+            "customerPhone": "9876543210",
+            "customerName": "Ramesh",
+            "amount": 250,
+            "items": "Shop A Tel",
+            "type": "udhaar",
+            "surface": "studio_web",
+        },
+    )
+    assert r_a.status_code == 201
+
+    r_b = client.post(
+        "/api/v1/khata/entries",
+        headers=owner_b_h,
+        json={
+            "shopId": "shop_B",
+            "customerPhone": "9876543210",
+            "customerName": "Ramesh",
+            "amount": 400,
+            "items": "Shop B Chawal",
+            "type": "udhaar",
+            "surface": "studio_web",
+        },
+    )
+    assert r_b.status_code == 201
+
+    # 1. owner & finance of shop_A requesting shopId=shop_B -> 403 TENANT_SCOPE_VIOLATION
+    for headers in (owner_a_h, finance_a_h):
+        res_cross = client.get(
+            "/api/v1/khata/consumer/ledger?customerPhone=9876543210&shopId=shop_B",
+            headers=headers,
+        )
+        assert res_cross.status_code == 403
+        assert res_cross.json()["error"]["code"] == "TENANT_SCOPE_VIOLATION"
+
+    # 2. owner & finance of shop_A omitting shopId -> only shop_A entries (no shop_B entries)
+    for headers in (owner_a_h, finance_a_h):
+        res_own = client.get(
+            "/api/v1/khata/consumer/ledger?customerPhone=9876543210",
+            headers=headers,
+        )
+        assert res_own.status_code == 200
+        body = res_own.json()
+        assert len(body["entries"]) == 1
+        assert all(e["shopId"] == "shop_A" for e in body["entries"])
+        assert [s["shopId"] for s in body["shopBalances"]] == ["shop_A"]
+        assert body["totalOutstandingBalance"] == 250.0
+
+    # 3. owner with missing business_id omitting shopId -> 403 TENANT_SCOPE_VIOLATION
+    res_noshop = client.get(
+        "/api/v1/khata/consumer/ledger?customerPhone=9876543210",
+        headers=owner_noshop_h,
+    )
+    assert res_noshop.status_code == 403
+    assert res_noshop.json()["error"]["code"] == "TENANT_SCOPE_VIOLATION"
+
+    # 4. consumer (own phone) and super_admin can still view cross-shop history
+    for headers in (consumer_h, super_h):
+        res_all = client.get(
+            "/api/v1/khata/consumer/ledger?customerPhone=9876543210",
+            headers=headers,
+        )
+        assert res_all.status_code == 200
+        body = res_all.json()
+        assert len(body["entries"]) == 2
+        assert {e["shopId"] for e in body["entries"]} == {"shop_A", "shop_B"}
+        assert body["totalOutstandingBalance"] == 650.0
+

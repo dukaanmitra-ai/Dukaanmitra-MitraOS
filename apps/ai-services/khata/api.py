@@ -272,6 +272,26 @@ def get_consumer_ledger(
     if not norm_phone:
         return _error_response(400, "INVALID_CUSTOMER_PHONE", "A valid 10-digit customerPhone is required.")
 
+    requested_shop_id = shopId.strip() if isinstance(shopId, str) and shopId.strip() else None
+    effective_shop_id: Optional[str] = requested_shop_id
+
+    if role not in ("super_admin", "consumer"):
+        assigned_shop_id = (auth_ctx.business_id or "").strip()
+        if not assigned_shop_id:
+            return _error_response(
+                403,
+                "TENANT_SCOPE_VIOLATION",
+                "Shop scope is required to access consumer ledger entries.",
+            )
+        if requested_shop_id is not None:
+            try:
+                _enforce_shop_scope(auth_ctx, requested_shop_id, allow_franchise_read=False)
+            except HTTPException as he:
+                return _error_response(he.status_code, "TENANT_SCOPE_VIOLATION", str(he.detail))
+            effective_shop_id = requested_shop_id
+        else:
+            effective_shop_id = assigned_shop_id
+
     conn = store.get_connection()
     try:
         if role == "consumer":
@@ -287,7 +307,7 @@ def get_consumer_ledger(
         return store.list_consumer_ledger(
             conn,
             consumer_phone=norm_phone,
-            shop_id=shopId,
+            shop_id=effective_shop_id,
             limit=limit,
             offset=offset,
         )

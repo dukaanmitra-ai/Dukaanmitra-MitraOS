@@ -883,7 +883,13 @@ export function mountHardenedApiRoutes(
       try {
         const requestedPhone =
           typeof req.query.customerPhone === "string" ? req.query.customerPhone : undefined;
-        const { normalizedPhone } = requireConsumerLedgerAccess(req.authContext, requestedPhone);
+        const requestedShopId =
+          typeof req.query.shopId === "string" ? req.query.shopId.trim() : undefined;
+        const { normalizedPhone, effectiveShopId } = requireConsumerLedgerAccess(
+          req.authContext,
+          requestedPhone,
+          requestedShopId,
+        );
 
         const rawType = typeof req.query.type === "string" ? req.query.type.trim().toLowerCase() : undefined;
         let typeFilter: KhataTransactionType | undefined;
@@ -897,7 +903,7 @@ export function mountHardenedApiRoutes(
         const offset = typeof req.query.offset === "string" ? Number(req.query.offset) : undefined;
 
         const history = khataStore.listConsumerLedger(normalizedPhone, {
-          shopId: typeof req.query.shopId === "string" ? req.query.shopId.trim() : undefined,
+          shopId: effectiveShopId,
           type: typeFilter,
           limit: Number.isFinite(limit) ? limit : undefined,
           offset: Number.isFinite(offset) ? offset : undefined,
