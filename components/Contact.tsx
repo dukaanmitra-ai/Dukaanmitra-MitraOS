@@ -112,7 +112,7 @@ const Contact: React.FC = () => {
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={handleWhatsAppClick}
-                className="text-green-600 font-black uppercase tracking-widest text-sm hover:underline"
+                className="text-green-700 font-black uppercase tracking-widest text-sm hover:underline"
               >
                 Chat with DukaanMitra ➔
               </a>

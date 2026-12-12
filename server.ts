@@ -4,6 +4,8 @@ import path from "path";
 import { createServer as createViteServer } from "vite";
 import compression from "compression";
 import { mountHardenedApiRoutes } from "./server/apiRouter";
+import { createFirestoreApprovalStore } from "./server/security/approvalStore";
+import { createDefaultAiToolExecutor } from "./server/security/mcpProxyExecutor";
 
 async function startServer() {
   const app = express();
@@ -38,8 +40,11 @@ async function startServer() {
     next();
   });
 
-  // Mount Phase 3 hardened API routes (/api/*)
-  mountHardenedApiRoutes(app);
+  // Mount Phase 3 hardened API routes (/api/*) with production MCP proxy & Firestore approval store
+  mountHardenedApiRoutes(app, {
+    aiToolExecutor: createDefaultAiToolExecutor(),
+    approvalStore: createFirestoreApprovalStore(),
+  });
 
   // Explicit UTF-8 headers for AI/SEO markdown and text files in both dev and prod
   app.use((req, res, next) => {

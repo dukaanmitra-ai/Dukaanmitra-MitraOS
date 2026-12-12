@@ -42,7 +42,7 @@ export const StatWidget: React.FC<StatWidgetProps> = ({
           {icon}
         </div>
         <div className="space-y-2 min-w-0 flex-1">
-          <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.25em] leading-none mb-1">
+          <p className="text-[10px] font-black text-slate-600 uppercase tracking-[0.25em] leading-none mb-1">
             {label}
           </p>
           <div className="flex flex-wrap items-baseline gap-3">
@@ -54,8 +54,8 @@ export const StatWidget: React.FC<StatWidgetProps> = ({
                 className={cn(
                   "flex items-center gap-1 text-[10px] font-black uppercase tracking-tight px-3 py-1 rounded-full shadow-sm",
                   trend.isUp
-                    ? "bg-emerald-50 text-emerald-600"
-                    : "bg-rose-50 text-rose-600",
+                    ? "bg-emerald-50 text-emerald-700"
+                    : "bg-rose-50 text-rose-700",
                 )}
               >
                 {trend.isUp ? (
