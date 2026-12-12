@@ -1,4 +1,4 @@
-﻿"""
+"""
 Mowglai Website Delivery Agent v0.1
 ===================================
 Automates AI-assisted website delivery from client brief to reviewed preview.
@@ -26,6 +26,7 @@ SANDBOX_BASE_DIR = pathlib.Path(__file__).resolve().parent / "data" / "mowglai-s
 
 class ClientBriefIn(BaseModel):
     project_id: Optional[str] = None
+    business_id: Optional[str] = None
     business_name: str
     business_type: str = "retail"
     owner_name: str
@@ -52,10 +53,20 @@ class MowglaiDeliveryService:
         return target
 
     @classmethod
-    def create_project_brief(cls, brief: ClientBriefIn) -> Dict[str, Any]:
+    def create_project_brief(
+        cls,
+        brief: ClientBriefIn,
+        *,
+        business_id: Optional[str] = None,
+        requester_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         proj_id = brief.project_id or f"mowglai_{uuid.uuid4().hex[:8]}"
         brief_data = brief.model_dump() if hasattr(brief, "model_dump") else brief.dict()
         brief_data["project_id"] = proj_id
+        if business_id is not None:
+            brief_data["business_id"] = business_id
+        if requester_id is not None:
+            brief_data["requester_id"] = requester_id
         brief_data["created_at"] = utc_now()
         brief_data["status"] = "brief_accepted"
 
@@ -399,7 +410,13 @@ class MowglaiDeliveryService:
         return qa_result
 
     @classmethod
-    def approve_and_handover(cls, project_id: str, approver_name: str, approver_role: str = "merchant") -> Dict[str, Any]:
+    def approve_and_handover(
+        cls,
+        project_id: str,
+        approver_name: str,
+        approver_role: str = "merchant",
+        approver_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         sandbox = cls.ensure_sandbox_dir(project_id)
         qa_file = sandbox / "qa_report.json"
         if not qa_file.exists():
@@ -407,6 +424,7 @@ class MowglaiDeliveryService:
 
         approval_data = {
             "project_id": project_id,
+            "approver_id": approver_id or approver_name,
             "approver_name": approver_name,
             "approver_role": approver_role,
             "approved_at": utc_now(),
@@ -418,19 +436,83 @@ class MowglaiDeliveryService:
         return approval_data
 # Append register_mowglai_routes function to mowglai_delivery_agent.py
 
-from fastapi import HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
+from governance import (
+    APPROVER_ROLES,
+    GovernanceAuthContext,
+    get_db_connection,
+    record_audit,
+    require_governance_auth,
+    verify_tenant_membership,
+)
+
+MOWGLAI_BUILD_ROLES = frozenset({"super_admin", "operations", "developer", "owner", "manager"})
+MOWGLAI_READ_ROLES = frozenset({"super_admin", "operations", "support", "developer", "finance", "owner", "manager", "franchise_admin"})
+
+
+def _load_project_brief_or_404(project_id: str) -> Dict[str, Any]:
+    sandbox = MowglaiDeliveryService.ensure_sandbox_dir(project_id)
+    brief_file = sandbox / "brief.json"
+    if not brief_file.exists():
+        raise HTTPException(404, f"Project brief not found for {project_id}")
+    return json.loads(brief_file.read_text(encoding="utf-8"))
+
+
+def _verify_project_tenant(auth_ctx: GovernanceAuthContext, brief: Dict[str, Any], request: Request) -> str:
+    project_biz = brief.get("business_id")
+    if not project_biz:
+        if auth_ctx.role == "super_admin":
+            return auth_ctx.business_id or "global"
+        raise HTTPException(403, "Project has no verified business owner")
+    conn = get_db_connection()
+    try:
+        return verify_tenant_membership(conn, auth_ctx, project_biz, request=request)
+    finally:
+        conn.close()
+
 
 def register_mowglai_routes(app):
     @app.post("/api/v1/mowglai/brief")
-    async def create_brief_endpoint(brief: ClientBriefIn):
+    async def create_brief_endpoint(
+        brief: ClientBriefIn,
+        request: Request,
+        auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(MOWGLAI_BUILD_ROLES)),
+    ):
+        conn = get_db_connection()
         try:
-            return MowglaiDeliveryService.create_project_brief(brief)
+            target_biz = verify_tenant_membership(conn, auth_ctx, brief.business_id, request=request)
+            result = MowglaiDeliveryService.create_project_brief(
+                brief,
+                business_id=target_biz,
+                requester_id=auth_ctx.user_id,
+            )
+            record_audit(
+                conn,
+                business_id=target_biz,
+                action="mowglai.brief.created",
+                entity_type="mowglai_project",
+                entity_id=result["project_id"],
+                actor_id=auth_ctx.user_id,
+                details={"business_name": brief.business_name, "role": auth_ctx.role},
+            )
+            conn.commit()
+            return result
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(500, f"Failed to record client brief: {str(e)}")
+        finally:
+            conn.close()
 
     @app.post("/api/v1/mowglai/plan/{project_id}")
-    async def plan_project_endpoint(project_id: str):
+    async def plan_project_endpoint(
+        project_id: str,
+        request: Request,
+        auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(MOWGLAI_BUILD_ROLES)),
+    ):
+        brief = _load_project_brief_or_404(project_id)
+        _verify_project_tenant(auth_ctx, brief, request)
         try:
             return MowglaiDeliveryService.generate_ai_plan(project_id)
         except FileNotFoundError as e:
@@ -439,7 +521,13 @@ def register_mowglai_routes(app):
             raise HTTPException(500, f"Failed to generate site plan: {str(e)}")
 
     @app.post("/api/v1/mowglai/generate/{project_id}")
-    async def generate_site_endpoint(project_id: str):
+    async def generate_site_endpoint(
+        project_id: str,
+        request: Request,
+        auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(MOWGLAI_BUILD_ROLES)),
+    ):
+        brief = _load_project_brief_or_404(project_id)
+        _verify_project_tenant(auth_ctx, brief, request)
         try:
             return MowglaiDeliveryService.build_sandboxed_site(project_id)
         except FileNotFoundError as e:
@@ -448,14 +536,26 @@ def register_mowglai_routes(app):
             raise HTTPException(500, f"Sandbox generation error: {str(e)}")
 
     @app.post("/api/v1/mowglai/qa-report/{project_id}")
-    async def run_qa_endpoint(project_id: str):
+    async def run_qa_endpoint(
+        project_id: str,
+        request: Request,
+        auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(MOWGLAI_BUILD_ROLES)),
+    ):
+        brief = _load_project_brief_or_404(project_id)
+        _verify_project_tenant(auth_ctx, brief, request)
         try:
             return MowglaiDeliveryService.run_qa_report(project_id)
         except Exception as e:
             raise HTTPException(500, f"QA execution failed: {str(e)}")
 
     @app.get("/api/v1/mowglai/preview/{project_id}", response_class=HTMLResponse)
-    async def preview_site_endpoint(project_id: str):
+    async def preview_site_endpoint(
+        project_id: str,
+        request: Request,
+        auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(MOWGLAI_READ_ROLES)),
+    ):
+        brief = _load_project_brief_or_404(project_id)
+        _verify_project_tenant(auth_ctx, brief, request)
         sandbox = MowglaiDeliveryService.ensure_sandbox_dir(project_id)
         html_file = sandbox / "index.html"
         if not html_file.exists():
@@ -465,14 +565,71 @@ def register_mowglai_routes(app):
         return HTMLResponse(content=html_file.read_text(encoding="utf-8"))
 
     @app.post("/api/v1/mowglai/approve/{project_id}")
-    async def approve_endpoint(project_id: str, approver_name: str = "Merchant Client", role: str = "merchant"):
+    async def approve_endpoint(
+        project_id: str,
+        request: Request,
+        auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(APPROVER_ROLES)),
+    ):
+        brief = _load_project_brief_or_404(project_id)
+        target_biz = _verify_project_tenant(auth_ctx, brief, request)
+
+        requester_id = brief.get("requester_id")
+        if requester_id and requester_id == auth_ctx.user_id:
+            conn = get_db_connection()
+            try:
+                record_audit(
+                    conn,
+                    business_id=target_biz,
+                    action="mowglai.delivery.self_approval_blocked",
+                    entity_type="mowglai_project",
+                    entity_id=project_id,
+                    actor_id=auth_ctx.user_id,
+                    details={"requester_id": requester_id, "role": auth_ctx.role},
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            raise HTTPException(
+                403,
+                "Maker-checker violation: Project requester cannot approve their own delivery",
+            )
+
         try:
-            return MowglaiDeliveryService.approve_and_handover(project_id, approver_name, role)
+            approval = MowglaiDeliveryService.approve_and_handover(
+                project_id,
+                approver_name=auth_ctx.user_id,
+                approver_role=auth_ctx.role,
+                approver_id=auth_ctx.user_id,
+            )
+            conn = get_db_connection()
+            try:
+                record_audit(
+                    conn,
+                    business_id=target_biz,
+                    action="mowglai.delivery.approved",
+                    entity_type="mowglai_project",
+                    entity_id=project_id,
+                    actor_id=auth_ctx.user_id,
+                    details={
+                        "requester_id": requester_id,
+                        "approver_id": auth_ctx.user_id,
+                        "approver_role": auth_ctx.role,
+                        "certificate_id": approval.get("certificate_id"),
+                    },
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            return approval
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(500, f"Approval processing error: {str(e)}")
 
     @app.get("/api/v1/mowglai/projects")
-    async def list_projects_endpoint():
+    async def list_projects_endpoint(
+        auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(MOWGLAI_READ_ROLES)),
+    ):
         SANDBOX_BASE_DIR.mkdir(parents=True, exist_ok=True)
         results = []
         for p in SANDBOX_BASE_DIR.iterdir():
@@ -483,6 +640,8 @@ def register_mowglai_routes(app):
                 data = {"project_id": p.name}
                 if brief_file.exists():
                     data.update(json.loads(brief_file.read_text(encoding="utf-8")))
+                if auth_ctx.role != "super_admin" and data.get("business_id") != auth_ctx.business_id:
+                    continue
                 if qa_file.exists():
                     data["qa_score"] = json.loads(qa_file.read_text(encoding="utf-8")).get("score")
                 if appr_file.exists():

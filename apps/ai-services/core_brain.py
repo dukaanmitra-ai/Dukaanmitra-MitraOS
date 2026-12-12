@@ -805,6 +805,31 @@ def get_or_create_subscription(conn: sqlite3.Connection, business_id: str) -> Di
 
 router = APIRouter(prefix="/api/v1/core-brain", tags=["DukaanMitra Core Brain Engine"])
 
+from governance import (
+    APPROVER_ROLES,
+    GovernanceAuthContext,
+    create_workflow_approval_ticket,
+    decide_workflow_approval_ticket,
+    record_audit,
+    require_governance_auth,
+    verify_approved_ticket,
+)
+from fastapi.responses import JSONResponse
+
+CORE_BRAIN_READ_ROLES = frozenset({
+    "super_admin", "finance", "operations", "support", "developer",
+    "owner", "manager", "franchise_admin", "staff",
+})
+CORE_BRAIN_WRITE_ROLES = frozenset({
+    "super_admin", "finance", "operations", "owner", "manager", "staff",
+})
+CORE_BRAIN_GROWTH_ROLES = frozenset({
+    "super_admin", "operations", "owner", "manager",
+})
+CORE_BRAIN_BILLING_ROLES = frozenset({
+    "super_admin", "finance", "operations", "owner", "manager",
+})
+
 class VoiceInput(BaseModel):
     voice_text: str = Field(min_length=2, max_length=500, description="Hindi/Hinglish speech-to-text transcript")
     actor_id: Optional[str] = None
@@ -813,13 +838,19 @@ class AutopilotRequest(BaseModel):
     openwa_url: Optional[str] = "http://localhost:2785"
     dry_run: bool = True
     customer_phone: Optional[str] = None
+    approval_ticket_id: Optional[str] = None
 
 class SubscriptionUpgrade(BaseModel):
     target_tier: str = Field(..., pattern="^(free|silver_299|gold_599)$")
+    approval_ticket_id: Optional[str] = None
+
+class CoreBrainApprovalDecision(BaseModel):
+    decision: str = Field(..., description="APPROVED or REJECTED")
+    notes: Optional[str] = None
 
 def get_db_conn():
     from app import DB_PATH
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     try:
@@ -829,7 +860,13 @@ def get_db_conn():
 
 
 @router.get("/magic-insights/{business_id}")
-def get_magic_insights(business_id: str, conn: sqlite3.Connection = Depends(get_db_conn)):
+def get_magic_insights(
+    business_id: str,
+    conn: sqlite3.Connection = Depends(get_db_conn),
+    auth_ctx: GovernanceAuthContext = Depends(
+        require_governance_auth(CORE_BRAIN_READ_ROLES, tenant_param="business_id")
+    ),
+):
     """
     The 'Magic Button' (Aaj ki AI Insights) endpoint.
     Aggregates:
@@ -837,21 +874,14 @@ def get_magic_insights(business_id: str, conn: sqlite3.Connection = Depends(get_
     2. Missed Customers List (Toote hue regular grahak)
     3. Ready Offers (Hinglish marketing copy with 1-tap WhatsApp wa.me links)
     """
-    # 1. Urgent Reorders
     reorders = CoreBrainEngine.detect_urgent_reorders(conn, business_id)
-
-    # 2. Customer Frequency & Missed Customers
     frequencies = CoreBrainEngine.calculate_customer_frequencies(conn, business_id)
     missed = CoreBrainEngine.detect_missed_customers(frequencies)
 
-    # Fetch shop name
     biz = conn.execute("SELECT name FROM businesses WHERE id=?", (business_id,)).fetchone()
     shop_name = biz["name"] if biz else "DukaanMitra Kirana Store"
 
-    # 3. Ready Offers in Hinglish with wa.me link
     offers = CoreBrainEngine.generate_ready_offers(missed, shop_name=shop_name)
-
-    # Supplier arbitrage summary
     supplier_analysis = SupplierRateAnalyzer.analyze_margins_and_savings(conn, business_id)
 
     return {
@@ -873,7 +903,14 @@ def get_magic_insights(business_id: str, conn: sqlite3.Connection = Depends(get_
 
 
 @router.post("/upload-csv/{business_id}")
-async def upload_csv(business_id: str, file: UploadFile = File(...), conn: sqlite3.Connection = Depends(get_db_conn)):
+async def upload_csv(
+    business_id: str,
+    file: UploadFile = File(...),
+    conn: sqlite3.Connection = Depends(get_db_conn),
+    auth_ctx: GovernanceAuthContext = Depends(
+        require_governance_auth(CORE_BRAIN_WRITE_ROLES, tenant_param="business_id")
+    ),
+):
     """
     Phase 2: Ingests CSV from Vyapar, Khatabook, or legacy POS spreadsheets.
     Auto-populates products, customers, and sales logs.
@@ -882,6 +919,15 @@ async def upload_csv(business_id: str, file: UploadFile = File(...), conn: sqlit
     csv_text = content_bytes.decode("utf-8", errors="replace")
     try:
         result = CsvImporter.parse_and_ingest(conn, business_id, csv_text)
+        record_audit(
+            conn,
+            business_id=business_id,
+            action="core_brain.csv.ingested",
+            entity_type="csv_import",
+            entity_id=file.filename,
+            actor_id=auth_ctx.user_id,
+            details={"filename": file.filename, "role": auth_ctx.role},
+        )
         conn.commit()
         return result
     except Exception as e:
@@ -889,19 +935,41 @@ async def upload_csv(business_id: str, file: UploadFile = File(...), conn: sqlit
 
 
 @router.post("/voice-bookkeeping/{business_id}")
-def voice_bookkeeping(business_id: str, body: VoiceInput, conn: sqlite3.Connection = Depends(get_db_conn)):
+def voice_bookkeeping(
+    business_id: str,
+    body: VoiceInput,
+    conn: sqlite3.Connection = Depends(get_db_conn),
+    auth_ctx: GovernanceAuthContext = Depends(
+        require_governance_auth(CORE_BRAIN_WRITE_ROLES, tenant_param="business_id")
+    ),
+):
     """
     Phase 3: Voice Bookkeeping.
     Takes voice transcript (e.g. 'Mishra ji ne 5kg daal udhaar li')
     and updates customers, ledger_entries, and sales_log.
     """
     result = VoiceBookkeepingParser.parse_speech_command(conn, business_id, body.voice_text)
+    record_audit(
+        conn,
+        business_id=business_id,
+        action="core_brain.voice_bookkeeping.recorded",
+        entity_type="voice_bookkeeping",
+        entity_id=None,
+        actor_id=auth_ctx.user_id,
+        details={"voice_text": body.voice_text, "role": auth_ctx.role},
+    )
     conn.commit()
     return result
 
 
 @router.get("/supplier-arbitrage/{business_id}")
-def get_supplier_arbitrage(business_id: str, conn: sqlite3.Connection = Depends(get_db_conn)):
+def get_supplier_arbitrage(
+    business_id: str,
+    conn: sqlite3.Connection = Depends(get_db_conn),
+    auth_ctx: GovernanceAuthContext = Depends(
+        require_governance_auth(CORE_BRAIN_READ_ROLES, tenant_param="business_id")
+    ),
+):
     """
     Phase 3: Supplier Rate Analyzer.
     Compares internal cost prices against Mandi benchmark rates.
@@ -909,16 +977,63 @@ def get_supplier_arbitrage(business_id: str, conn: sqlite3.Connection = Depends(
     return SupplierRateAnalyzer.analyze_margins_and_savings(conn, business_id)
 
 
+@router.post("/approvals/{ticket_id}/decision")
+def decide_core_brain_approval(
+    ticket_id: str,
+    body: CoreBrainApprovalDecision,
+    conn: sqlite3.Connection = Depends(get_db_conn),
+    auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(APPROVER_ROLES)),
+):
+    """Maker-checker decision endpoint for high-impact growth and billing approval tickets."""
+    return decide_workflow_approval_ticket(
+        conn,
+        ticket_id=ticket_id,
+        decision=body.decision,
+        auth_ctx=auth_ctx,
+        notes=body.notes,
+    )
+
+
 @router.post("/autopilot-marketing/{business_id}")
 async def autopilot_marketing(
     business_id: str,
     body: AutopilotRequest,
-    conn: sqlite3.Connection = Depends(get_db_conn)
+    conn: sqlite3.Connection = Depends(get_db_conn),
+    auth_ctx: GovernanceAuthContext = Depends(
+        require_governance_auth(CORE_BRAIN_GROWTH_ROLES, tenant_param="business_id")
+    ),
 ):
     """
     Phase 3: Auto-Pilot WhatsApp Marketing via OpenWA Gateway (Port 2785).
-    Sends or previews automated offers to missed customers.
+    Gated behind a persisted maker-checker approval ticket.
     """
+    if not body.approval_ticket_id:
+        ticket_id = create_workflow_approval_ticket(
+            conn,
+            business_id=business_id,
+            requested_by_user=auth_ctx.user_id,
+            workflow_name="core_brain_marketing",
+            action_proposed="autopilot_marketing",
+            payload={"dry_run": body.dry_run, "customer_phone": body.customer_phone},
+        )
+        conn.commit()
+        return JSONResponse(
+            status_code=202,
+            content={
+                "status": "approval_required",
+                "business_id": business_id,
+                "approval_ticket_id": ticket_id,
+                "message": "Autopilot marketing broadcast requires independent maker-checker approval before execution.",
+            },
+        )
+
+    ticket = verify_approved_ticket(
+        conn,
+        ticket_id=body.approval_ticket_id,
+        business_id=business_id,
+        expected_action="autopilot_marketing",
+    )
+
     frequencies = CoreBrainEngine.calculate_customer_frequencies(conn, business_id)
     missed = CoreBrainEngine.detect_missed_customers(frequencies)
 
@@ -927,6 +1042,20 @@ async def autopilot_marketing(
     offers = CoreBrainEngine.generate_ready_offers(missed, shop_name=shop_name)
 
     if not offers:
+        record_audit(
+            conn,
+            business_id=business_id,
+            action="marketing.broadcast.executed",
+            entity_type="marketing_campaign",
+            entity_id=body.approval_ticket_id,
+            actor_id=auth_ctx.user_id,
+            details={
+                "mode": "dry_run" if body.dry_run else "live_broadcast",
+                "total_targets": 0,
+                "approved_by": ticket["approved_by_user"],
+            },
+        )
+        conn.commit()
         return {"status": "success", "message": "No missed customers requiring offers today."}
 
     results = []
@@ -943,7 +1072,6 @@ async def autopilot_marketing(
                 "preview": off["message_text"]
             })
         else:
-            # Connect to OpenWA on port 2785
             import urllib.request
             openwa_endpoint = f"{body.openwa_url.rstrip('/')}/api/sendText"
             payload = json.dumps({
@@ -963,16 +1091,38 @@ async def autopilot_marketing(
             except Exception as e:
                 results.append({"recipient": formatted_phone, "status": "gateway_offline_queued", "error": str(e)})
 
+    record_audit(
+        conn,
+        business_id=business_id,
+        action="marketing.broadcast.executed",
+        entity_type="marketing_campaign",
+        entity_id=body.approval_ticket_id,
+        actor_id=auth_ctx.user_id,
+        details={
+            "mode": "dry_run" if body.dry_run else "live_broadcast",
+            "total_targets": len(results),
+            "approved_by": ticket["approved_by_user"],
+        },
+    )
+    conn.commit()
+
     return {
         "status": "success",
         "mode": "dry_run" if body.dry_run else "live_broadcast",
         "total_targets": len(results),
+        "approval_ticket_id": body.approval_ticket_id,
         "broadcast_log": results
     }
 
 
 @router.get("/subscription/{business_id}")
-def get_subscription(business_id: str, conn: sqlite3.Connection = Depends(get_db_conn)):
+def get_subscription(
+    business_id: str,
+    conn: sqlite3.Connection = Depends(get_db_conn),
+    auth_ctx: GovernanceAuthContext = Depends(
+        require_governance_auth(CORE_BRAIN_READ_ROLES, tenant_param="business_id")
+    ),
+):
     """Phase 4: View active monetization plan."""
     return get_or_create_subscription(conn, business_id)
 
@@ -981,9 +1131,40 @@ def get_subscription(business_id: str, conn: sqlite3.Connection = Depends(get_db
 def upgrade_subscription(
     business_id: str,
     body: SubscriptionUpgrade,
-    conn: sqlite3.Connection = Depends(get_db_conn)
+    conn: sqlite3.Connection = Depends(get_db_conn),
+    auth_ctx: GovernanceAuthContext = Depends(
+        require_governance_auth(CORE_BRAIN_BILLING_ROLES, tenant_param="business_id")
+    ),
 ):
-    """Phase 4: Upgrade subscription tier (Free, Silver ₹299, Gold ₹599)."""
+    """Phase 4: Upgrade subscription tier (Free, Silver ₹299, Gold ₹599). Gated behind maker-checker approval."""
+    if not body.approval_ticket_id:
+        ticket_id = create_workflow_approval_ticket(
+            conn,
+            business_id=business_id,
+            requested_by_user=auth_ctx.user_id,
+            workflow_name="core_brain_billing",
+            action_proposed="subscription_upgrade",
+            payload={"target_tier": body.target_tier},
+        )
+        conn.commit()
+        return JSONResponse(
+            status_code=202,
+            content={
+                "status": "approval_required",
+                "business_id": business_id,
+                "target_tier": body.target_tier,
+                "approval_ticket_id": ticket_id,
+                "message": "Subscription upgrade requires independent maker-checker approval before billing changes apply.",
+            },
+        )
+
+    ticket = verify_approved_ticket(
+        conn,
+        ticket_id=body.approval_ticket_id,
+        business_id=business_id,
+        expected_action="subscription_upgrade",
+    )
+
     now_ts = now_iso()
     exp_ts = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
     plan_info = TIER_PLANS[body.target_tier]
@@ -1000,6 +1181,20 @@ def upgrade_subscription(
         """,
         (business_id, body.target_tier, "active", plan_info["monthly_fee"], json.dumps(plan_info["features"]), exp_ts, now_ts)
     )
+    record_audit(
+        conn,
+        business_id=business_id,
+        action="subscription.upgraded",
+        entity_type="subscription",
+        entity_id=business_id,
+        actor_id=auth_ctx.user_id,
+        details={
+            "new_tier": body.target_tier,
+            "monthly_fee": plan_info["monthly_fee"],
+            "approval_ticket_id": body.approval_ticket_id,
+            "approved_by": ticket["approved_by_user"],
+        },
+    )
     conn.commit()
 
     return {
@@ -1008,7 +1203,8 @@ def upgrade_subscription(
         "new_tier": body.target_tier,
         "plan_name": plan_info["name"],
         "monthly_fee": plan_info["monthly_fee"],
-        "expires_at": exp_ts
+        "expires_at": exp_ts,
+        "approval_ticket_id": body.approval_ticket_id,
     }
 
 

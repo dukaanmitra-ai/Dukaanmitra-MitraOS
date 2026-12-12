@@ -177,6 +177,7 @@ app.use('/api/loops', createLoopsRoutes(loopOrchestrator));
 app.use('/api/baazarsync', createBaazarSyncRoutes(baazarSyncClient));
 app.use('/api/integrations', createIntegrationRoutes(eventRouter));
 app.use('/api', createAppRoutes(eventRouter, prisma));
+app.use('/api/integration', createIntegrationRoutes(eventRouter));
 app.use('/ondc', createOndcRoutes(prisma, eventRouter));
 
 app.get('/api/info', (req, res) => {

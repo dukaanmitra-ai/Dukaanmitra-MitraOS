@@ -7,6 +7,13 @@ from fastapi import Depends, FastAPI, Request, HTTPException, UploadFile, File, 
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from governance import (
+    APPROVER_ROLES,
+    GovernanceAuthContext,
+    authenticate_request,
+    require_governance_auth,
+    verify_tenant_membership,
+)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 _REPO_ROOT = Path(BASE_DIR).resolve().parents[1]
@@ -522,29 +529,80 @@ def agent_command(body: CommandIn, auth: AuthContext = Depends(verify_request_au
 
 
 @app.post("/api/agent/actions/{action_id}/confirm")
-def confirm_action(action_id: str, body: ConfirmIn, auth: AuthContext = Depends(verify_request_auth)):
-    reject_client_supplied_role(body.actor_role)
+def confirm_action(
+    action_id: str,
+    body: ConfirmIn,
+    request: Request,
+    authorization: Optional[str] = Header(default=None),
+):
+    fb_auth: Optional[AuthContext] = None
+    gov_auth: Optional[GovernanceAuthContext] = None
 
-    # Mandatory super_admin or finance sign-off; block AI/n8n service accounts from self-approving.
-    if is_service_account_actor(auth.uid) or not can_approve_ledger(auth.role, auth.uid):
-        raise HTTPException(
-            403,
-            "Forbidden: only a verified human super_admin or finance user can approve or reject ledger actions.",
-        )
+    has_signed_ctx = bool(
+        request.headers.get("x-core-auth-context")
+        or request.headers.get("x-core-auth-signature")
+    )
+    if authorization and authorization.startswith("Bearer ") and not has_signed_ctx:
+        try:
+            fb_auth = verify_request_auth(authorization)
+        except HTTPException as exc:
+            if exc.status_code != 401:
+                raise
 
     with db() as c:
+        if fb_auth is None:
+            gov_auth = authenticate_request(request, c)
+
+        reject_client_supplied_role(body.actor_role)
+
+        if fb_auth is not None:
+            # Mandatory super_admin or finance sign-off; block AI/n8n service accounts from self-approving.
+            if is_service_account_actor(fb_auth.uid) or not can_approve_ledger(fb_auth.role, fb_auth.uid):
+                raise HTTPException(
+                    403,
+                    "Forbidden: only a verified human super_admin or finance user can approve or reject ledger actions.",
+                )
+            actor_uid = fb_auth.uid
+            actor_role = fb_auth.role
+        else:
+            assert gov_auth is not None
+            if is_service_account_actor(gov_auth.user_id) or gov_auth.role not in APPROVER_ROLES:
+                raise HTTPException(
+                    403,
+                    f"Forbidden: role '{gov_auth.role}' is not authorized to approve or reject actions.",
+                )
+            actor_uid = gov_auth.user_id
+            actor_role = gov_auth.role
+
         a = c.execute("SELECT * FROM pending_actions WHERE id=?", (action_id,)).fetchone()
         if not a:
             raise HTTPException(404, "Pending action not found")
+
+        if fb_auth is not None:
+            if fb_auth.role != "super_admin" and fb_auth.tenant_id != a["business_id"]:
+                raise HTTPException(403, "Cross-tenant approval denied")
+        else:
+            assert gov_auth is not None
+            verify_tenant_membership(c, gov_auth, a["business_id"], request=request)
+
         if a["status"] != "pending":
             raise HTTPException(409, "Action is no longer pending")
 
-        # Tenant isolation for finance approvers
-        if auth.role != "super_admin" and auth.tenant_id != a["business_id"]:
-            raise HTTPException(403, "Cross-tenant approval denied")
+        if a["actor_id"] and a["actor_id"] == actor_uid:
+            audit(
+                c,
+                a["business_id"],
+                "agent.action.self_approval_blocked",
+                "pending_action",
+                action_id,
+                actor_uid,
+                {"requester_id": a["actor_id"], "role": actor_role},
+            )
+            c.commit()
+            raise HTTPException(403, "Maker-checker violation: Requester cannot approve their own action")
 
         token_hash: Optional[str] = None
-        if body.approve:
+        if fb_auth is not None and body.approve:
             if not body.approval_token:
                 raise HTTPException(403, "Verified super_admin or finance approval_token is required to commit this action")
             ok, payload, reason = verify_ledger_approval_token(
@@ -554,19 +612,28 @@ def confirm_action(action_id: str, body: ConfirmIn, auth: AuthContext = Depends(
             )
             if not ok or payload is None:
                 raise HTTPException(403, f"Invalid approval token: {reason}")
-            if payload.get("approverUid") != auth.uid or payload.get("approverRole") != auth.role:
+            if payload.get("approverUid") != fb_auth.uid or payload.get("approverRole") != fb_auth.role:
                 raise HTTPException(403, "Approval token approver does not match authenticated user")
             token_hash = hashlib.sha256(body.approval_token.encode("utf-8")).hexdigest()
 
         ts = now()
         if not body.approve:
             c.execute("UPDATE pending_actions SET status='rejected' WHERE id=?", (action_id,))
-            c.execute(
-                "INSERT INTO ledger_approvals VALUES(?,?,?,?,?,?,?,?)",
-                (str(uuid.uuid4()), a["business_id"], action_id, auth.uid, auth.role, "rejected", None, ts),
+            if actor_role in ("super_admin", "finance"):
+                c.execute(
+                    "INSERT INTO ledger_approvals VALUES(?,?,?,?,?,?,?,?)",
+                    (str(uuid.uuid4()), a["business_id"], action_id, actor_uid, actor_role, "rejected", None, ts),
+                )
+            audit(
+                c,
+                a["business_id"],
+                "agent.action.rejected",
+                "pending_action",
+                action_id,
+                actor_uid,
+                {"requester_id": a["actor_id"], "approver_role": actor_role},
             )
-            audit(c, a["business_id"], "agent.action.rejected", "pending_action", action_id, auth.uid, {"approver_role": auth.role})
-            return {"status": "rejected", "approved_by": auth.uid, "approver_role": auth.role}
+            return {"status": "rejected", "decided_by": actor_uid, "approved_by": actor_uid, "approver_role": actor_role}
 
         p = json.loads(a["payload_json"])
         prod = c.execute("SELECT * FROM products WHERE id=? AND business_id=?", (p["product_id"], a["business_id"])).fetchone()
@@ -578,29 +645,36 @@ def confirm_action(action_id: str, body: ConfirmIn, auth: AuthContext = Depends(
 
         approval_record_id = str(uuid.uuid4())
         c.execute("UPDATE products SET quantity=?,updated_at=? WHERE id=?", (newq, ts, p["product_id"]))
-        c.execute("INSERT INTO stock_movements VALUES(?,?,?,?,?,?,?)", (str(uuid.uuid4()), a["business_id"], p["product_id"], p["delta"], p["reason"], auth.uid, ts))
+        c.execute("INSERT INTO stock_movements VALUES(?,?,?,?,?,?,?)", (str(uuid.uuid4()), a["business_id"], p["product_id"], p["delta"], p["reason"], actor_uid, ts))
         c.execute("UPDATE pending_actions SET status='approved' WHERE id=?", (action_id,))
-        c.execute(
-            "INSERT INTO ledger_approvals VALUES(?,?,?,?,?,?,?,?)",
-            (approval_record_id, a["business_id"], action_id, auth.uid, auth.role, "approved", token_hash, ts),
-        )
+        if actor_role in ("super_admin", "finance"):
+            c.execute(
+                "INSERT INTO ledger_approvals VALUES(?,?,?,?,?,?,?,?)",
+                (approval_record_id, a["business_id"], action_id, actor_uid, actor_role, "approved", token_hash, ts),
+            )
         audit(
             c,
             a["business_id"],
             "agent.action.approved",
             "product",
             p["product_id"],
-            auth.uid,
-            {"delta": p["delta"], "new_quantity": newq, "approver_role": auth.role, "approval_id": approval_record_id},
+            actor_uid,
+            {
+                "delta": p["delta"],
+                "new_quantity": newq,
+                "requester_id": a["actor_id"],
+                "approver_id": actor_uid,
+                "approver_role": actor_role,
+                "approval_id": approval_record_id,
+            },
         )
         return {
             "status": "approved",
             "quantity": newq,
             "approval_id": approval_record_id,
-            "approved_by": auth.uid,
-            "approver_role": auth.role,
+            "approved_by": actor_uid,
+            "approver_role": actor_role,
         }
-
 
 @app.get("/api/businesses/{business_id}/audit")
 def audit_history(business_id: str, limit: int = 100, auth: AuthContext = Depends(verify_request_auth)):

@@ -1,4 +1,4 @@
-﻿"""
+"""
 DukaanMitra Platform Ecosystem Modules
 Ports and consolidates core capabilities from all ecosystem repositories:
 1. AI Studio & Creator Tools (portofolio, Gallaryai, Synapse)
@@ -184,69 +184,138 @@ class SafetyAnalyticsService:
 # ==============================================================================
 # FASTAPI ROUTE REGISTRATION FOR ECOSYSTEM PLATFORM MODULES
 # ==============================================================================
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
+from governance import (
+    GovernanceAuthContext,
+    get_db_connection,
+    require_governance_auth,
+    verify_tenant_membership,
+)
+
+PLATFORM_MODULE_ROLES = frozenset({
+    "super_admin",
+    "operations",
+    "support",
+    "developer",
+    "owner",
+    "manager",
+    "franchise_admin",
+    "staff",
+})
 
 class MarketingReq(BaseModel):
     product_name: str
     category: str = "general"
     price: float
     language: str = "hinglish"
+    business_id: Optional[str] = None
 
 class CrmRetentionReq(BaseModel):
     customer_name: str
     days_inactive: int
     discount_pct: int = 5
+    business_id: Optional[str] = None
 
 class FeedbackRouteReq(BaseModel):
     rating: int
     comment: str = ""
     google_review_url: str = "https://g.page/r/example/review"
+    business_id: Optional[str] = None
 
 class SafetyCheckReq(BaseModel):
     text: str
     sender_phone: Optional[str] = None
+    business_id: Optional[str] = None
 
 class SalonEstimateReq(BaseModel):
     services: List[Dict[str, Any]]
     discount_pct: float = 0.0
+    business_id: Optional[str] = None
 
 class ConstructionEstimateReq(BaseModel):
     area_sqft: float
     rate_per_sqft: float
     include_material: bool = True
+    business_id: Optional[str] = None
 
 class PetTagReq(BaseModel):
     pet_name: str
     breed: str
     owner_phone: str
     microchip_id: Optional[str] = None
+    business_id: Optional[str] = None
+
+
+def _verify_optional_business_scope(auth_ctx: GovernanceAuthContext, business_id: Optional[str], request: Request) -> None:
+    if business_id:
+        conn = get_db_connection()
+        try:
+            verify_tenant_membership(conn, auth_ctx, business_id, request=request)
+        finally:
+            conn.close()
+
 
 def register_platform_routes(app: FastAPI):
     @app.post("/api/v1/modules/marketing/generate")
-    def api_marketing(req: MarketingReq):
+    def api_marketing(
+        req: MarketingReq,
+        request: Request,
+        auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(PLATFORM_MODULE_ROLES)),
+    ):
+        _verify_optional_business_scope(auth_ctx, req.business_id, request)
         return AIStudioService.generate_product_marketing(req.product_name, req.category, req.price, req.language)
 
     @app.post("/api/v1/modules/crm/retention-draft")
-    def api_crm_retention(req: CrmRetentionReq):
+    def api_crm_retention(
+        req: CrmRetentionReq,
+        request: Request,
+        auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(PLATFORM_MODULE_ROLES)),
+    ):
+        _verify_optional_business_scope(auth_ctx, req.business_id, request)
         return GrowthCrmService.build_retention_campaign(req.customer_name, req.days_inactive, req.discount_pct)
 
     @app.post("/api/v1/modules/feedback/route")
-    def api_feedback_route(req: FeedbackRouteReq):
+    def api_feedback_route(
+        req: FeedbackRouteReq,
+        request: Request,
+        auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(PLATFORM_MODULE_ROLES)),
+    ):
+        _verify_optional_business_scope(auth_ctx, req.business_id, request)
         return QrReputationService.route_feedback(req.rating, req.comment, req.google_review_url)
 
     @app.post("/api/v1/modules/safety/call-check")
-    def api_safety_check(req: SafetyCheckReq):
+    def api_safety_check(
+        req: SafetyCheckReq,
+        request: Request,
+        auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(PLATFORM_MODULE_ROLES)),
+    ):
+        _verify_optional_business_scope(auth_ctx, req.business_id, request)
         return SafetyAnalyticsService.check_call_or_message_safety(req.text, req.sender_phone)
 
     @app.post("/api/v1/modules/verticals/salon-estimate")
-    def api_salon_estimate(req: SalonEstimateReq):
+    def api_salon_estimate(
+        req: SalonEstimateReq,
+        request: Request,
+        auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(PLATFORM_MODULE_ROLES)),
+    ):
+        _verify_optional_business_scope(auth_ctx, req.business_id, request)
         return VerticalsService.calculate_salon_bill(req.services, req.discount_pct)
 
     @app.post("/api/v1/modules/verticals/construction-estimate")
-    def api_construction_estimate(req: ConstructionEstimateReq):
+    def api_construction_estimate(
+        req: ConstructionEstimateReq,
+        request: Request,
+        auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(PLATFORM_MODULE_ROLES)),
+    ):
+        _verify_optional_business_scope(auth_ctx, req.business_id, request)
         return VerticalsService.estimate_civil_work(req.area_sqft, req.rate_per_sqft, req.include_material)
 
     @app.post("/api/v1/modules/verticals/pet-tag")
-    def api_pet_tag(req: PetTagReq):
+    def api_pet_tag(
+        req: PetTagReq,
+        request: Request,
+        auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(PLATFORM_MODULE_ROLES)),
+    ):
+        _verify_optional_business_scope(auth_ctx, req.business_id, request)
         return VerticalsService.generate_pet_tag_payload(req.pet_name, req.breed, req.owner_phone, req.microchip_id)

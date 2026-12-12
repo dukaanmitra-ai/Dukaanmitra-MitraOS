@@ -9,7 +9,15 @@ export type LoopRole =
   | 'finance'
   | 'client';
 
-export type CoreRole = LoopRole;
+export type CoreRole =
+  | LoopRole
+  | 'operations'
+  | 'support'
+  | 'developer'
+  | 'owner'
+  | 'manager'
+  | 'franchise_admin'
+  | 'staff';
 
 export interface CoreAuthContext {
   readonly uid: string;
@@ -23,16 +31,41 @@ export interface CoreAuthenticatedRequest extends Request {
   rawBody?: Buffer;
 }
 
-const VALID_ROLES = new Set<CoreRole>([
+export const VALID_ROLES = new Set<CoreRole>([
   'super_admin',
   'sales_rep',
   'delivery_lead',
   'finance',
   'client',
+  'operations',
+  'support',
+  'developer',
+  'owner',
+  'manager',
+  'franchise_admin',
+  'staff',
 ]);
 
 export function normalizeToLoopRole(role: CoreRole): LoopRole {
-  return role;
+  switch (role) {
+    case 'super_admin':
+    case 'sales_rep':
+    case 'delivery_lead':
+    case 'finance':
+    case 'client':
+      return role;
+    case 'operations':
+    case 'developer':
+    case 'franchise_admin':
+      return 'delivery_lead';
+    case 'support':
+      return 'sales_rep';
+    case 'owner':
+    case 'manager':
+    case 'staff':
+    default:
+      return 'client';
+  }
 }
 
 export function signCoreAuthContext(
@@ -133,9 +166,19 @@ export function requireCoreAuth(
   res: Response,
   next: NextFunction,
 ): void {
+  const configuredSecret = (process.env.CORE_ENGINE_INTERNAL_SECRET || '').trim();
+  if (!configuredSecret) {
+    res.status(503).json({
+      success: false,
+      error: 'Internal authentication secret (CORE_ENGINE_INTERNAL_SECRET) is not configured.',
+    });
+    return;
+  }
+
   const signedCtx = verifySignedCoreContext(
     req.header('x-core-auth-context'),
     req.header('x-core-auth-signature'),
+    configuredSecret,
   );
 
   if (!signedCtx) {
@@ -148,6 +191,29 @@ export function requireCoreAuth(
 
   (req as CoreAuthenticatedRequest).coreAuth = signedCtx;
   next();
+}
+
+/**
+ * Enforces deny-by-default 5-tier RBAC role allowlist on authenticated requests.
+ */
+export function requireCoreRole(allowedRoles: ReadonlySet<CoreRole>) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const ctx = (req as CoreAuthenticatedRequest).coreAuth;
+    if (!ctx) {
+      res.status(401).json({ success: false, error: 'Authentication required.' });
+      return;
+    }
+
+    if (!allowedRoles.has(ctx.role)) {
+      res.status(403).json({
+        success: false,
+        error: `Forbidden: role '${ctx.role}' is not authorized for this operation.`,
+      });
+      return;
+    }
+
+    next();
+  };
 }
 
 /**
@@ -184,7 +250,12 @@ export function requireStoreAccess(
       return;
     }
 
-    if (options.requireOwner && ctx.role !== 'client' && ctx.role !== 'finance') {
+    if (
+      options.requireOwner &&
+      ctx.role !== 'client' &&
+      ctx.role !== 'finance' &&
+      ctx.role !== 'owner'
+    ) {
       res.status(403).json({
         success: false,
         error: 'Forbidden: authorized store role is required.',
@@ -241,7 +312,7 @@ export function requireProductStoreAccess(
         return;
       }
 
-      if (options.requireOwner && ctx.role !== 'client') {
+      if (options.requireOwner && ctx.role !== 'client' && ctx.role !== 'owner') {
         res.status(403).json({
           success: false,
           error: 'Forbidden: shop owner (client) role is required.',
