@@ -5,7 +5,12 @@
  * Firestore collection paths or raw database field names.
  */
 
-export type MvpRole = "owner" | "staff" | "franchise_admin" | "super_admin";
+import type {
+  MrrBreakdownByPlan,
+  UnifiedPlatformRole,
+} from "../../shared/mrrContract";
+
+export type MvpRole = UnifiedPlatformRole;
 
 export type LegacyUiRole = "merchant" | "superadmin";
 
@@ -255,11 +260,20 @@ export interface GlobalAdminMetrics {
   id: string;
   version: number;
   mrr: number;
+  arr?: number;
+  arpu?: number;
   activeSubscriptions: number;
   activeTrials: number;
   churnedShops: number;
   totalShops: number;
   trialToPaidConversionRate: number;
+  newMrr?: number;
+  expansionMrr?: number;
+  contractionMrr?: number;
+  churnedMrr?: number;
+  netNewMrr?: number;
+  mrrByPlan?: MrrBreakdownByPlan;
+  period?: string;
   updatedAtMs: number | null;
 }
 

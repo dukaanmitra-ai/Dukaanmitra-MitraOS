@@ -25,6 +25,10 @@ const VALID_ROLES = new Set<MvpRole>([
   "staff",
   "franchise_admin",
   "super_admin",
+  "finance",
+  "operations",
+  "support",
+  "developer",
 ]);
 
 const VALID_USER_STATUSES = new Set<UserAccountStatus>([
@@ -233,7 +237,12 @@ export function parseMvpRole(rawRole: unknown): MvpRole {
 }
 
 export function mapMvpRoleToLegacyRole(role: MvpRole): LegacyUiRole {
-  if (role === "super_admin" || role === "franchise_admin") {
+  if (
+    role === "super_admin" ||
+    role === "franchise_admin" ||
+    role === "finance" ||
+    role === "operations"
+  ) {
     return "superadmin";
   }
   return "merchant";
@@ -619,15 +628,33 @@ export function mapGlobalMetricsDoc(
   rawData: unknown,
 ): GlobalAdminMetrics {
   const data = asRecord(rawData, "GlobalMetrics");
+  const mrr = safeFiniteNumber(data.mrr, 0);
+  const activeSubscriptions = safeFiniteNumber(data.activeSubscriptions, 0);
   return {
     id: optionalString(data, "id") ?? docId,
     version: safeFiniteNumber(data.version, 1),
-    mrr: safeFiniteNumber(data.mrr, 0),
-    activeSubscriptions: safeFiniteNumber(data.activeSubscriptions, 0),
+    mrr,
+    arr:
+      typeof data.arr === "number" && Number.isFinite(data.arr)
+        ? data.arr
+        : mrr * 12,
+    arpu:
+      typeof data.arpu === "number" && Number.isFinite(data.arpu)
+        ? data.arpu
+        : activeSubscriptions > 0
+          ? Math.round(mrr / activeSubscriptions)
+          : 0,
+    activeSubscriptions,
     activeTrials: safeFiniteNumber(data.activeTrials, 0),
     churnedShops: safeFiniteNumber(data.churnedShops, 0),
     totalShops: safeFiniteNumber(data.totalShops, 0),
     trialToPaidConversionRate: safeFiniteNumber(data.trialToPaidConversionRate, 0),
+    newMrr: safeFiniteNumber(data.newMrr, 0),
+    expansionMrr: safeFiniteNumber(data.expansionMrr, 0),
+    contractionMrr: safeFiniteNumber(data.contractionMrr, 0),
+    churnedMrr: safeFiniteNumber(data.churnedMrr, 0),
+    netNewMrr: safeFiniteNumber(data.netNewMrr, 0),
+    period: optionalString(data, "period"),
     updatedAtMs: toMillis(data.updatedAt),
   };
 }

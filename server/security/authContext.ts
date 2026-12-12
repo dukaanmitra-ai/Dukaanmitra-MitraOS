@@ -46,6 +46,10 @@ const ALLOWED_ROLES = new Set<MvpRole>([
   "staff",
   "franchise_admin",
   "super_admin",
+  "finance",
+  "operations",
+  "support",
+  "developer",
 ]);
 
 function normalizeTimestampMs(value: unknown): number | null {

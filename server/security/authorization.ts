@@ -18,9 +18,23 @@ export type PlatformPermission =
   | "ai:approve_action"
   | "whatsapp:send"
   | "billing:manage"
+  | "billing:invoice_read"
+  | "billing:invoice_write"
+  | "mrr:read"
+  | "mrr:write"
   | "admin:metrics"
   | "admin:shops";
 
+/**
+ * 5-Tier Internal RBAC + Legacy Tenant Role Permission Matrix (Deny-by-Default):
+ * - Tier 1 (super_admin): Full platform + financial MRR/invoice read & write
+ * - Tier 2 (finance):     MRR/invoice read & write, billing management, admin metrics/shops
+ * - Tier 3 (operations):  Read-only MRR & admin metrics/shops (NO financial mutations, NO invoices)
+ * - Tier 4 (support):     Shop & customer read-only support (NO MRR, NO invoices, NO admin metrics)
+ * - Tier 5 (developer):   Technical/AI sandbox access (NO MRR, NO invoices, NO admin metrics)
+ * - Legacy (franchise_admin): Read-only MRR & admin metrics/shops (NO financial mutations)
+ * - Legacy (owner/staff): Shop-scoped tenant access only (NO platform MRR/admin access)
+ */
 const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPermission>>> = {
   staff: new Set<PlatformPermission>([
     "shop:read",
@@ -45,11 +59,42 @@ const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPermission>
     "whatsapp:send",
     "billing:manage",
   ]),
+  developer: new Set<PlatformPermission>([
+    "shop:read",
+    "insights:read",
+    "ai:invoke",
+  ]),
+  support: new Set<PlatformPermission>([
+    "shop:read",
+    "customer:read",
+    "insights:read",
+    "admin:shops",
+  ]),
+  operations: new Set<PlatformPermission>([
+    "shop:read",
+    "ledger:read",
+    "customer:read",
+    "insights:read",
+    "mrr:read",
+    "admin:metrics",
+    "admin:shops",
+  ]),
+  finance: new Set<PlatformPermission>([
+    "shop:read",
+    "billing:manage",
+    "billing:invoice_read",
+    "billing:invoice_write",
+    "mrr:read",
+    "mrr:write",
+    "admin:metrics",
+    "admin:shops",
+  ]),
   franchise_admin: new Set<PlatformPermission>([
     "shop:read",
     "ledger:read",
     "customer:read",
     "insights:read",
+    "mrr:read",
     "admin:metrics",
     "admin:shops",
   ]),
@@ -67,6 +112,10 @@ const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPermission>
     "ai:approve_action",
     "whatsapp:send",
     "billing:manage",
+    "billing:invoice_read",
+    "billing:invoice_write",
+    "mrr:read",
+    "mrr:write",
     "admin:metrics",
     "admin:shops",
   ]),
@@ -132,7 +181,12 @@ export function requirePlatformAdmin(
     return active;
   }
 
-  if (active.role !== "super_admin" && active.role !== "franchise_admin") {
+  if (
+    active.role !== "super_admin" &&
+    active.role !== "finance" &&
+    active.role !== "operations" &&
+    active.role !== "franchise_admin"
+  ) {
     throw new ServerSecurityError(
       403,
       "FORBIDDEN",

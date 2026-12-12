@@ -5,7 +5,15 @@ import { adminDb } from "@/lib/firebase-admin";
 export interface NextServerAuthContext {
   readonly uid: string;
   readonly email: string;
-  readonly role: "owner" | "staff" | "franchise_admin" | "super_admin";
+  readonly role:
+    | "owner"
+    | "staff"
+    | "franchise_admin"
+    | "super_admin"
+    | "finance"
+    | "operations"
+    | "support"
+    | "developer";
   readonly status: "active" | "pending" | "suspended";
   readonly shopId: string | null;
   readonly authTimeMs: number;
@@ -90,7 +98,11 @@ export async function verifyNextRequestAuth(
     role !== "owner" &&
     role !== "staff" &&
     role !== "franchise_admin" &&
-    role !== "super_admin"
+    role !== "super_admin" &&
+    role !== "finance" &&
+    role !== "operations" &&
+    role !== "support" &&
+    role !== "developer"
   ) {
     throw new NextAuthError(403, "INVALID_ROLE", "Account role is invalid.");
   }

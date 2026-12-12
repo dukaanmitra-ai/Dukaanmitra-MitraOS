@@ -42,6 +42,16 @@ import {
   provisionShopForUser,
   type OnboardingStoreAdapter,
 } from "./security/shopOnboarding";
+import {
+  createInvoiceService,
+  getMrrSummaryService,
+  getMrrTrendsService,
+  listInvoicesService,
+  listMrrMerchantsService,
+  recalculateMrrSnapshotService,
+  updateMerchantMrrService,
+  type MrrPersistenceAdapter,
+} from "./security/mrr";
 import { ServerSecurityError } from "./security/firebaseAdmin";
 
 export interface ApiRouterDeps {
@@ -49,6 +59,8 @@ export interface ApiRouterDeps {
   onboardingStore?: OnboardingStoreAdapter;
   paymentGateway?: PaymentGatewayClient;
   paymentPersistence?: PaymentPersistenceAdapter;
+  mrrPersistence?: MrrPersistenceAdapter;
+  nowMs?: () => number;
   webhookSecret?: string;
   auditSink?: AuditSink;
   allowedOrigins?: Set<string>;
@@ -392,6 +404,156 @@ export function mountHardenedApiRoutes(
           auditSink: deps.auditSink,
         });
         return res.status(200).json({ status: "ok", ...result });
+      } catch (error) {
+        return sendSafeError(res, error);
+      }
+    },
+  );
+
+  // --------------------------------------------------------------------------
+  // 4b. Hardened MRR Analytics, Historical Trends, Merchant Sync & Invoices
+  // --------------------------------------------------------------------------
+  const mrrReadRateLimit = createRateLimitMiddleware(
+    { keyPrefix: "mrr_read", windowMs: 60_000, maxRequests: 60 },
+    rateLimiter,
+  );
+  const mrrWriteRateLimit = createRateLimitMiddleware(
+    { keyPrefix: "mrr_write", windowMs: 60_000, maxRequests: 30 },
+    rateLimiter,
+  );
+
+  app.get(
+    "/api/mrr/summary",
+    authenticateRequest({ deps: deps.authDeps }),
+    mrrReadRateLimit,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const summary = await getMrrSummaryService({
+          authContext: req.authContext,
+          persistence: deps.mrrPersistence,
+          nowMs: deps.nowMs ? deps.nowMs() : undefined,
+        });
+        return res.status(200).json(summary);
+      } catch (error) {
+        return sendSafeError(res, error);
+      }
+    },
+  );
+
+  app.get(
+    "/api/mrr/trends",
+    authenticateRequest({ deps: deps.authDeps }),
+    mrrReadRateLimit,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const trends = await getMrrTrendsService({
+          authContext: req.authContext,
+          rawQuery: req.query,
+          persistence: deps.mrrPersistence,
+          nowMs: deps.nowMs ? deps.nowMs() : undefined,
+        });
+        return res.status(200).json(trends);
+      } catch (error) {
+        return sendSafeError(res, error);
+      }
+    },
+  );
+
+  app.get(
+    "/api/mrr/merchants",
+    authenticateRequest({ deps: deps.authDeps }),
+    mrrReadRateLimit,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const result = await listMrrMerchantsService({
+          authContext: req.authContext,
+          rawQuery: req.query,
+          persistence: deps.mrrPersistence,
+        });
+        return res.status(200).json(result);
+      } catch (error) {
+        return sendSafeError(res, error);
+      }
+    },
+  );
+
+  app.patch(
+    "/api/mrr/merchants/:shopId",
+    authenticateRequest({ deps: deps.authDeps }),
+    mrrWriteRateLimit,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const result = await updateMerchantMrrService({
+          authContext: req.authContext,
+          shopId: Array.isArray(req.params.shopId)
+            ? req.params.shopId[0]
+            : req.params.shopId,
+          rawBody: req.body,
+          persistence: deps.mrrPersistence,
+          auditSink: deps.auditSink,
+          nowMs: deps.nowMs ? deps.nowMs() : undefined,
+        });
+        return res.status(200).json(result);
+      } catch (error) {
+        return sendSafeError(res, error);
+      }
+    },
+  );
+
+  app.get(
+    "/api/mrr/invoices",
+    authenticateRequest({ deps: deps.authDeps }),
+    mrrReadRateLimit,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const shopId =
+          typeof req.query.shopId === "string" ? req.query.shopId : undefined;
+        const result = await listInvoicesService({
+          authContext: req.authContext,
+          shopId,
+          persistence: deps.mrrPersistence,
+        });
+        return res.status(200).json(result);
+      } catch (error) {
+        return sendSafeError(res, error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/mrr/invoices",
+    authenticateRequest({ deps: deps.authDeps }),
+    mrrWriteRateLimit,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const result = await createInvoiceService({
+          authContext: req.authContext,
+          rawBody: req.body,
+          persistence: deps.mrrPersistence,
+          auditSink: deps.auditSink,
+          nowMs: deps.nowMs ? deps.nowMs() : undefined,
+        });
+        return res.status(201).json(result);
+      } catch (error) {
+        return sendSafeError(res, error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/mrr/snapshots/recalculate",
+    authenticateRequest({ deps: deps.authDeps }),
+    mrrWriteRateLimit,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const summary = await recalculateMrrSnapshotService({
+          authContext: req.authContext,
+          rawBody: req.body,
+          persistence: deps.mrrPersistence,
+          auditSink: deps.auditSink,
+          nowMs: deps.nowMs ? deps.nowMs() : undefined,
+        });
+        return res.status(200).json(summary);
       } catch (error) {
         return sendSafeError(res, error);
       }

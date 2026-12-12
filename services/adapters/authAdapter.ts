@@ -28,7 +28,30 @@ import {
   type ShopOnboardingService,
 } from "./types";
 
-const ADMIN_ROLES = new Set<MvpRole>(["super_admin", "franchise_admin"]);
+import {
+  INVOICE_READ_ROLES,
+  MRR_READ_ROLES,
+  MRR_WRITE_ROLES,
+} from "../../shared/mrrContract";
+
+const ADMIN_ROLES = new Set<MvpRole>([
+  "super_admin",
+  "finance",
+  "operations",
+  "franchise_admin",
+]);
+
+export function canReadMrr(session: AuthSession | null | undefined): boolean {
+  return Boolean(session && session.status === "active" && MRR_READ_ROLES.has(session.role));
+}
+
+export function canMutateMrr(session: AuthSession | null | undefined): boolean {
+  return Boolean(session && session.status === "active" && MRR_WRITE_ROLES.has(session.role));
+}
+
+export function canAccessInvoices(session: AuthSession | null | undefined): boolean {
+  return Boolean(session && session.status === "active" && INVOICE_READ_ROLES.has(session.role));
+}
 
 /**
  * Pure session evaluator — validates role, account status, and sessionRevokedAt
@@ -178,7 +201,7 @@ export function assertShopAccess(
  */
 export function assertAdminAccess(
   session: AuthSession | null | undefined,
-  options: { superAdminOnly?: boolean } = {},
+  options: { superAdminOnly?: boolean; requireMrrWrite?: boolean } = {},
 ): AuthSession {
   if (!session) {
     throw new AdapterError(
@@ -198,6 +221,14 @@ export function assertAdminAccess(
     throw new AdapterError(
       "FORBIDDEN",
       "Super Admin privileges are required for this action.",
+      { details: { role: session.role } },
+    );
+  }
+
+  if (options.requireMrrWrite && !MRR_WRITE_ROLES.has(session.role)) {
+    throw new AdapterError(
+      "FORBIDDEN",
+      "Finance or Super Admin privileges are required to mutate MRR or billing state.",
       { details: { role: session.role } },
     );
   }

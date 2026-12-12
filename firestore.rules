@@ -54,8 +54,20 @@ service cloud.firestore {
         getUserProfile().role == 'franchise_admin';
     }
 
+    function isFinance() {
+      return userDocExists() &&
+        isActiveUser(getUserProfile()) &&
+        getUserProfile().role == 'finance';
+    }
+
+    function isOperations() {
+      return userDocExists() &&
+        isActiveUser(getUserProfile()) &&
+        getUserProfile().role == 'operations';
+    }
+
     function isPlatformAdmin() {
-      return isSuperAdmin() || isFranchiseAdmin();
+      return isSuperAdmin() || isFinance() || isOperations() || isFranchiseAdmin();
     }
 
     function isShopMember(shopId) {
@@ -220,6 +232,16 @@ service cloud.firestore {
 
     match /metrics/{docId=**} {
       allow read: if isPlatformAdmin();
+      allow write: if false;
+    }
+
+    match /metrics_history/{period} {
+      allow read: if isPlatformAdmin();
+      allow write: if false;
+    }
+
+    match /invoices/{invoiceId} {
+      allow read: if isSuperAdmin() || isFinance();
       allow write: if false;
     }
 
