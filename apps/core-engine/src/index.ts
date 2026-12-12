@@ -19,6 +19,12 @@ import { WhatsAppSender } from './channels/whatsapp/sender';
 import { createWhatsAppRoutes } from './api/routes/whatsapp.routes';
 import { createAppRoutes } from './api/routes/app.routes';
 import { createOndcRoutes } from './api/routes/ondc.routes';
+import { createBaazarSyncRoutes } from './api/routes/baazarsync.routes';
+import { createIntegrationRoutes } from './api/routes/integration.routes';
+import { createLoopsRoutes } from './api/routes/loops.routes';
+import { BaazarSyncClient } from './core/integration/baazarsync.client';
+import { N8nWebhookClient } from './core/integration/n8n-webhook.client';
+import { LoopOrchestratorService } from './core/loops/loop-orchestrator.service';
 
 dotenv.config();
 
@@ -135,7 +141,37 @@ if (knowledgeQueue) {
   knowledgeQueue.process(async (job) => { await knowledgeAgent.process(job); });
 }
 
+const baazarSyncClient = new BaazarSyncClient({
+  baseUrl: process.env.BAAZARSYNC_API_URL || 'https://api.bazaarsync.in',
+  apiKey: process.env.BAAZARSYNC_API_KEY,
+  bearerToken: process.env.BAAZARSYNC_BEARER_TOKEN,
+});
+
+const n8nWebhookClient = new N8nWebhookClient({
+  signingSecret: process.env.N8N_WEBHOOK_SIGNING_SECRET || '',
+  allowedHosts: (process.env.N8N_ALLOWED_HOSTS || '')
+    .split(',')
+    .map((h) => h.trim())
+    .filter(Boolean),
+});
+
+const loopOrchestrator = new LoopOrchestratorService(
+  prisma,
+  eventRouter,
+  n8nWebhookClient,
+);
+
+const loopOrchestratorQueue = eventRouter.getQueue('loop_orchestrator');
+if (loopOrchestratorQueue) {
+  loopOrchestratorQueue.process(async (job) => {
+    await loopOrchestrator.processQueuedJob(job);
+  });
+}
+
 app.use('/whatsapp', createWhatsAppRoutes(webhookHandler, prisma, eventRouter));
+app.use('/api/loops', createLoopsRoutes(loopOrchestrator));
+app.use('/api/baazarsync', createBaazarSyncRoutes(baazarSyncClient));
+app.use('/api/integrations', createIntegrationRoutes(eventRouter));
 app.use('/api', createAppRoutes(eventRouter, prisma));
 app.use('/ondc', createOndcRoutes(prisma, eventRouter));
 

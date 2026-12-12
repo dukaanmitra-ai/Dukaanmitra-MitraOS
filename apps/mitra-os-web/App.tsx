@@ -48,6 +48,7 @@ import { KeywordsDirectory } from './components/KeywordsDirectory';
 import { DukaanMitraEngineeringBible } from './components/DukaanMitraEngineeringBible';
 import { AiEngineeringEcosystem } from './components/AiEngineeringEcosystem';
 import { LoginPage } from './components/LoginPage';
+import { OperationalLoopsConsole } from './components/OperationalLoopsConsole';
 
 function CityRedirect() {
   const { city } = useParams<{ city: string }>();
@@ -330,6 +331,7 @@ export default function App() {
               <AdminDashboard />
             </ProtectedRoute>
           } />
+          <Route path="/loops" element={<OperationalLoopsConsole />} />
 
           {/* Fallback */}
           <Route path="*" element={<NotFound />} />
