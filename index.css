@@ -52,9 +52,14 @@
   --color-on-surface: #131b2e;
   --color-on-surface-variant: #3d4946;
   --color-outline: #6d7a77;
-  --color-outline-variant: #bdc9c5;
+  --color-outline-variant: #737f7c;
   --color-inverse-surface: #283044;
   --color-inverse-on-surface: #eef0ff;
+
+  /* WCAG 2.2 AA Semantic Contrast Tokens */
+  --color-text-muted: #475569;
+  --color-text-error: #be123c;
+  --color-border-control: #64748b;
 }
 
 :root {

@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { Card } from "./ui/Card";
 import { Button } from "./ui/Button";
+import { StatusBanner } from "./ui/StatusBanner";
 import { getFirebaseAuth, isFirebaseConfigured } from "../firebase";
 import { signInWithPopup, GoogleAuthProvider, signInWithEmailAndPassword } from "firebase/auth";
 
@@ -134,12 +135,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess: _onLoginSu
             <ShieldCheck className="w-4 h-4 text-emerald-400" />
           </div>
 
-          {errorMsg && (
-            <div className="p-3 bg-red-950/50 border border-red-900/50 rounded-xl text-xs text-red-300 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
+          <StatusBanner
+            variant="error"
+            unstyled
+            className="p-3 bg-red-950/50 border border-red-900/50 rounded-xl text-xs text-red-300 flex items-start gap-2"
+            icon={<AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" aria-hidden="true" />}
+          >
+            {errorMsg && <span>{errorMsg}</span>}
+          </StatusBanner>
 
           <form onSubmit={handleEmailLogin} className="space-y-3.5">
             <div className="space-y-1">
