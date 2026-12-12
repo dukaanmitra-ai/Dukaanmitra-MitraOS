@@ -10,9 +10,9 @@ const env =
 
 const firebaseConfig = {
   apiKey: env.VITE_FIREBASE_API_KEY || 'demo-api-key',
-  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || 'dukaanmitra-demo.firebaseapp.com',
-  projectId: env.VITE_FIREBASE_PROJECT_ID || 'dukaanmitra-demo',
-  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || 'dukaanmitra-demo.appspot.com',
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || 'mvp1-aafa3.firebaseapp.com',
+  projectId: env.VITE_FIREBASE_PROJECT_ID || 'mvp1-aafa3',
+  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || 'mvp1-aafa3.appspot.com',
   messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || '000000000000',
   appId: env.VITE_FIREBASE_APP_ID || '1:000000000000:web:0000000000000000000000',
 };

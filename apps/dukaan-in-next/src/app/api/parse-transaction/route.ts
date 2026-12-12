@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { parseTransaction } from '@/ai/flows/transaction-parser-flow';
+import { hasPermission } from '@/lib/rbac';
 import { NextAuthError, verifyNextRequestAuth } from '@/lib/server-auth';
 
 export const runtime = 'nodejs';
@@ -59,11 +60,11 @@ function deterministicHinglishParse(rawQuery: string) {
 
 export async function POST(req: Request) {
   try {
-    // Require verified active user and enforce RBAC (consumers cannot invoke merchant parse)
+    // Require verified active user and enforce 5-tier RBAC
     const authCtx = await verifyNextRequestAuth(req);
-    if (authCtx.role === 'consumer') {
+    if (!hasPermission(authCtx.role, 'ledger:read')) {
       return NextResponse.json(
-        { error: 'Consumers are not permitted to invoke merchant khata parsing.', code: 'PERMISSION_DENIED' },
+        { error: `Role "${authCtx.role}" is not permitted to invoke merchant khata parsing.`, code: 'PERMISSION_DENIED' },
         { status: 403 },
       );
     }

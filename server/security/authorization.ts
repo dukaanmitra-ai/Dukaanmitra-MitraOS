@@ -1,5 +1,10 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import type { MvpRole } from "../../services/adapters/types";
+import {
+  canApproveLedger,
+  isServiceAccountActor,
+  verifyLedgerApprovalToken,
+} from "../../packages/rbac-policy/index";
 import type { AuthenticatedRequest, ServerAuthContext } from "./authContext";
 import { ServerSecurityError } from "./firebaseAdmin";
 import { sendSafeError } from "./guards";
@@ -10,9 +15,11 @@ export type PlatformPermission =
   | "shop:delete"
   | "khata:parse"
   | "ledger:read"
+  | "ledger:propose"
   | "ledger:write"
   | "ledger:history:read"
   | "ledger:consumer:read"
+  | "ledger:approve"
   | "customer:read"
   | "customer:write"
   | "insights:read"
@@ -21,19 +28,18 @@ export type PlatformPermission =
   | "ai:approve_action"
   | "whatsapp:send"
   | "billing:manage"
+  | "sales:metrics"
+  | "fulfillment:manage"
   | "admin:metrics"
-  | "admin:shops";
+  | "admin:shops"
+  | "claims:sync";
 
 /**
  * 5-Tier RBAC + Legacy & Consumer Permission Matrix:
- * - Tier 5: super_admin (global platform read/write/admin)
- * - Tier 4: finance / owner (shop-scoped full financial & ledger read/write/approval)
- * - Tier 3: operations (shop-scoped operational khata read/write) & franchise_admin (cross-shop read-only)
- * - Tier 2: support / staff (shop-scoped khata read/write, no admin/billing/shop settings)
- * - Tier 1: developer (shop-scoped read-only & parse preview; no ledger writes)
- * - Consumer: consumer (self-scoped historical ledger read ONLY; no merchant reads or writes)
+ * - Canonical 5-tier roles: super_admin, finance, sales_rep, delivery_lead, client
+ * - Extended khata / legacy / consumer roles: operations, support, developer, owner, staff, franchise_admin, consumer
  */
-const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPermission>>> = {
+export const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPermission>>> = {
   consumer: new Set<PlatformPermission>([
     "ledger:consumer:read",
   ]),
@@ -80,25 +86,12 @@ const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPermission>
     "ai:invoke",
     "whatsapp:send",
   ]),
-  finance: new Set<PlatformPermission>([
-    "shop:read",
-    "khata:parse",
-    "ledger:read",
-    "ledger:write",
-    "ledger:history:read",
-    "ledger:consumer:read",
-    "customer:read",
-    "customer:write",
-    "insights:read",
-    "ai:invoke",
-    "ai:approve_action",
-    "billing:manage",
-  ]),
   owner: new Set<PlatformPermission>([
     "shop:read",
     "shop:update",
     "khata:parse",
     "ledger:read",
+    "ledger:propose",
     "ledger:write",
     "ledger:history:read",
     "ledger:consumer:read",
@@ -127,9 +120,11 @@ const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPermission>
     "shop:delete",
     "khata:parse",
     "ledger:read",
+    "ledger:propose",
     "ledger:write",
     "ledger:history:read",
     "ledger:consumer:read",
+    "ledger:approve",
     "customer:read",
     "customer:write",
     "insights:read",
@@ -138,8 +133,57 @@ const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPermission>
     "ai:approve_action",
     "whatsapp:send",
     "billing:manage",
+    "sales:metrics",
+    "fulfillment:manage",
     "admin:metrics",
     "admin:shops",
+    "claims:sync",
+  ]),
+  finance: new Set<PlatformPermission>([
+    "shop:read",
+    "khata:parse",
+    "ledger:read",
+    "ledger:propose",
+    "ledger:write",
+    "ledger:history:read",
+    "ledger:consumer:read",
+    "ledger:approve",
+    "customer:read",
+    "customer:write",
+    "insights:read",
+    "ai:invoke",
+    "ai:approve_action",
+    "billing:manage",
+    "admin:metrics",
+  ]),
+  sales_rep: new Set<PlatformPermission>([
+    "shop:read",
+    "customer:read",
+    "insights:read",
+    "sales:metrics",
+    "admin:metrics",
+  ]),
+  delivery_lead: new Set<PlatformPermission>([
+    "shop:read",
+    "customer:read",
+    "insights:read",
+    "fulfillment:manage",
+  ]),
+  client: new Set<PlatformPermission>([
+    "shop:read",
+    "shop:update",
+    "khata:parse",
+    "ledger:read",
+    "ledger:propose",
+    "ledger:history:read",
+    "ledger:consumer:read",
+    "customer:read",
+    "customer:write",
+    "insights:read",
+    "insights:delete",
+    "ai:invoke",
+    "whatsapp:send",
+    "billing:manage",
   ]),
 };
 
@@ -203,11 +247,11 @@ export function requirePlatformAdmin(
     return active;
   }
 
-  if (active.role !== "super_admin" && active.role !== "franchise_admin") {
+  if (active.role !== "super_admin" && active.role !== "finance") {
     throw new ServerSecurityError(
       403,
       "FORBIDDEN",
-      "Platform administrator privileges are required.",
+      "Super Admin or Finance privileges are required.",
     );
   }
   return active;
@@ -236,7 +280,8 @@ export function requireShopMembership(
     return active;
   }
 
-  if (!active.shopId || active.shopId !== cleanShopId) {
+  const assignedTenant = active.tenantId ?? active.shopId;
+  if (!assignedTenant || assignedTenant !== cleanShopId) {
     throw new ServerSecurityError(
       403,
       "CROSS_TENANT_DENIED",
@@ -256,11 +301,11 @@ export function requireShopOwner(
   if (member.role === "super_admin") {
     return member;
   }
-  if (member.role !== "owner") {
+  if (member.role !== "client") {
     throw new ServerSecurityError(
       403,
-      "OWNER_ROLE_REQUIRED",
-      "Only the shop owner can perform this action.",
+      "CLIENT_OWNER_ROLE_REQUIRED",
+      "Only the shop client owner or super_admin can perform this action.",
     );
   }
   if (shopOwnerUid && shopOwnerUid !== member.uid) {
@@ -271,6 +316,49 @@ export function requireShopOwner(
     );
   }
   return member;
+}
+
+/**
+ * Enforces mandatory human `super_admin` or `finance` sign-off for financial
+ * ledger mutations and blocks AI/n8n service accounts from self-approving.
+ */
+export function requireLedgerApproval(
+  ctx: ServerAuthContext | undefined | null,
+  targetShopId: string | undefined | null,
+  approvalToken?: string | null,
+  options?: { secret?: string },
+): ServerAuthContext {
+  const active = requireActiveUser(ctx);
+  const cleanShopId = typeof targetShopId === "string" ? targetShopId.trim() : "";
+  if (!cleanShopId) {
+    throw new ServerSecurityError(400, "INVALID_SHOP_ID", "A valid shopId is required.");
+  }
+
+  if (isServiceAccountActor(active.uid) || !canApproveLedger(active.role, active.uid)) {
+    throw new ServerSecurityError(
+      403,
+      "LEDGER_APPROVAL_REQUIRED",
+      "Financial ledger mutations require a verified human super_admin or finance sign-off.",
+    );
+  }
+
+  requireShopMembership(active, cleanShopId);
+
+  if (approvalToken !== undefined) {
+    const check = verifyLedgerApprovalToken(approvalToken, cleanShopId, options);
+    if (!check.valid) {
+      throw new ServerSecurityError(403, "INVALID_APPROVAL_TOKEN", check.reason);
+    }
+    if (check.payload.approverUid !== active.uid || check.payload.approverRole !== active.role) {
+      throw new ServerSecurityError(
+        403,
+        "APPROVAL_MISMATCH",
+        "Ledger approval token does not match the authenticated approver.",
+      );
+    }
+  }
+
+  return active;
 }
 
 export function requirePermission(
@@ -285,6 +373,17 @@ export function requirePermission(
       403,
       "PERMISSION_DENIED",
       `Role "${active.role}" is not permitted to perform "${permission}".`,
+    );
+  }
+
+  if (
+    (permission === "ledger:write" || permission === "ledger:approve") &&
+    isServiceAccountActor(active.uid)
+  ) {
+    throw new ServerSecurityError(
+      403,
+      "SERVICE_ACCOUNT_FORBIDDEN",
+      "Automated AI/n8n service accounts cannot hold ledger approval or direct write rights.",
     );
   }
 
@@ -372,8 +471,9 @@ export function requireConsumerLedgerAccess(
     };
   }
 
+  const rawAssignedShopId = active.tenantId ?? active.shopId;
   const assignedShopId =
-    typeof active.shopId === "string" ? active.shopId.trim() : "";
+    typeof rawAssignedShopId === "string" ? rawAssignedShopId.trim() : "";
   if (!assignedShopId) {
     throw new ServerSecurityError(
       403,

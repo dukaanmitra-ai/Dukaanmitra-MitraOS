@@ -1,25 +1,21 @@
-import crypto from "crypto";
-import { getAuth } from "firebase-admin/auth";
-import { adminDb } from "@/lib/firebase-admin";
-
-export type NextRbacRole =
-  | "super_admin"
-  | "finance"
-  | "operations"
-  | "support"
-  | "developer"
-  | "owner"
-  | "staff"
-  | "franchise_admin"
-  | "consumer";
+import crypto from 'crypto';
+import type { DecodedIdToken } from 'firebase-admin/auth';
+import { adminAuth } from '@/lib/firebase-admin';
+import {
+  verifyClaimsPayload,
+  type AccountStatus,
+  type CanonicalRole,
+} from '@/lib/rbac';
 
 export interface NextServerAuthContext {
   readonly uid: string;
   readonly email: string;
-  readonly role: NextRbacRole;
-  readonly status: "active" | "pending" | "suspended";
+  readonly role: CanonicalRole;
+  readonly status: AccountStatus;
+  readonly tenantId: string | null;
   readonly shopId: string | null;
   readonly consumerPhone?: string | null;
+  readonly tierVersion: number;
   readonly authTimeMs: number;
 }
 
@@ -34,10 +30,15 @@ export class NextAuthError extends Error {
   }
 }
 
+export interface NextAuthVerifierDeps {
+  verifyIdToken: (idToken: string, checkRevoked: boolean) => Promise<DecodedIdToken>;
+  nowMs?: () => number;
+}
+
 export function timingSafeEqualText(a: string, b: string): boolean {
   if (!a || !b) return false;
-  const bufA = Buffer.from(a, "utf8");
-  const bufB = Buffer.from(b, "utf8");
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
 }
@@ -46,112 +47,97 @@ export function verifySharedSecretHeader(
   provided: string | null | undefined,
   envSecret: string | undefined,
 ): boolean {
-  const expected = envSecret?.trim() ?? "";
-  const actual = provided?.trim() ?? "";
+  const expected = envSecret?.trim() ?? '';
+  const actual = provided?.trim() ?? '';
   if (!expected || !actual) return false;
   return timingSafeEqualText(actual, expected);
 }
 
-function toMillis(val: unknown): number | null {
-  if (!val) return null;
-  if (typeof val === "number" && Number.isFinite(val)) return val;
-  if (val instanceof Date) return val.getTime();
-  if (typeof val === "object") {
-    const rec = val as { toMillis?: () => number; seconds?: number; _seconds?: number };
-    if (typeof rec.toMillis === "function") return rec.toMillis();
-    if (typeof rec.seconds === "number") return rec.seconds * 1000;
-    if (typeof rec._seconds === "number") return rec._seconds * 1000;
-  }
-  return null;
+function getDefaultVerifierDeps(): NextAuthVerifierDeps {
+  return {
+    verifyIdToken: (idToken, checkRevoked) => adminAuth.verifyIdToken(idToken, checkRevoked),
+  };
 }
 
 /**
- * Verifies Firebase ID token (with revocation check) and loads authoritative
- * `users/{uid}` profile from Firestore Admin SDK.
- * Never trusts client-supplied role, actor, or shopId.
+ * Verifies a Bearer Firebase ID token with revocation checking and validates
+ * signed 5-tier custom claims (`role`, `tenantId`, `status`, `tierVersion`).
+ * Denies by default if the token is missing, expired, revoked, or lacks valid
+ * 5-tier role claims. Never trusts client-supplied role/shopId fields.
  */
 export async function verifyNextRequestAuth(
   request: Request,
+  deps: NextAuthVerifierDeps = getDefaultVerifierDeps(),
 ): Promise<NextServerAuthContext> {
-  const authHeader = request.headers.get("Authorization") ?? "";
-  if (!authHeader.startsWith("Bearer ")) {
-    throw new NextAuthError(401, "UNAUTHENTICATED", "Authentication required.");
+  const authHeader = request.headers.get('Authorization') ?? '';
+  if (!authHeader.startsWith('Bearer ')) {
+    throw new NextAuthError(401, 'UNAUTHENTICATED', 'Authentication required.');
   }
-  const idToken = authHeader.slice("Bearer ".length).trim();
+
+  const idToken = authHeader.slice('Bearer '.length).trim();
   if (!idToken || idToken.length > 8192) {
-    throw new NextAuthError(401, "INVALID_TOKEN", "Invalid authentication token.");
+    throw new NextAuthError(401, 'INVALID_TOKEN', 'Invalid authentication token.');
   }
 
-  let decoded;
+  let decoded: DecodedIdToken;
   try {
-    decoded = await getAuth().verifyIdToken(idToken, true);
-  } catch {
-    throw new NextAuthError(401, "INVALID_TOKEN", "Invalid or revoked token.");
+    decoded = await deps.verifyIdToken(idToken, true);
+  } catch (error) {
+    const code = (error as { code?: string })?.code ?? '';
+    if (code === 'auth/id-token-revoked') {
+      throw new NextAuthError(401, 'TOKEN_REVOKED', 'Session token has been revoked.');
+    }
+    if (code === 'auth/id-token-expired') {
+      throw new NextAuthError(401, 'TOKEN_EXPIRED', 'Session token has expired.');
+    }
+    throw new NextAuthError(401, 'INVALID_TOKEN', 'Invalid or revoked authentication token.');
   }
 
-  const userSnap = await adminDb.collection("users").doc(decoded.uid).get();
-  if (!userSnap.exists) {
-    throw new NextAuthError(403, "PROFILE_NOT_FOUND", "User profile not found.");
+  if (!decoded?.uid || typeof decoded.uid !== 'string') {
+    throw new NextAuthError(401, 'INVALID_TOKEN', 'Token is missing subject identity.');
   }
 
-  const data = userSnap.data() ?? {};
-  const role = data.role;
-  const status = data.status;
-
-  const ALLOWED_NEXT_ROLES = new Set<NextRbacRole>([
-    "super_admin",
-    "finance",
-    "operations",
-    "support",
-    "developer",
-    "owner",
-    "staff",
-    "franchise_admin",
-    "consumer",
-  ]);
-
-  if (typeof role !== "string" || !ALLOWED_NEXT_ROLES.has(role as NextRbacRole)) {
-    throw new NextAuthError(403, "INVALID_ROLE", "Account role is invalid.");
+  const nowMs = deps.nowMs ? deps.nowMs() : Date.now();
+  if (typeof decoded.exp === 'number' && decoded.exp * 1000 <= nowMs) {
+    throw new NextAuthError(401, 'TOKEN_EXPIRED', 'Session token has expired.');
   }
 
-  if (status !== "active") {
+  const claimsCheck = verifyClaimsPayload({
+    role: decoded.role,
+    tenantId: decoded.tenantId ?? null,
+    status: decoded.status,
+    tierVersion: decoded.tierVersion,
+  });
+
+  if (!claimsCheck.valid) {
+    throw new NextAuthError(403, 'INVALID_CLAIMS', claimsCheck.reason);
+  }
+
+  const { role, tenantId, status, tierVersion } = claimsCheck.claims;
+  if (status !== 'active') {
     throw new NextAuthError(
       403,
-      status === "suspended" ? "ACCOUNT_SUSPENDED" : "ACCOUNT_INACTIVE",
-      "Account is not active.",
+      status === 'suspended' ? 'ACCOUNT_SUSPENDED' : 'ACCOUNT_INACTIVE',
+      'Account is not active.',
     );
   }
 
-  const authTimeMs =
-    typeof decoded.auth_time === "number" ? decoded.auth_time * 1000 : 0;
-  const revokedAtMs = toMillis(data.sessionRevokedAt);
-  if (revokedAtMs !== null && revokedAtMs > authTimeMs) {
-    throw new NextAuthError(
-      401,
-      "SESSION_REVOKED",
-      "Session has been revoked. Please sign in again.",
-    );
-  }
-
-  const shopId =
-    typeof data.shopId === "string" && data.shopId.trim().length > 0
-      ? data.shopId.trim()
-      : null;
+  const authTimeMs = typeof decoded.auth_time === 'number' ? decoded.auth_time * 1000 : 0;
 
   const consumerPhone =
-    typeof data.consumerPhone === "string" && data.consumerPhone.trim().length > 0
-      ? data.consumerPhone.trim()
-      : typeof data.phone === "string" && data.phone.trim().length > 0
-        ? data.phone.trim()
-        : null;
+    typeof decoded.phone_number === 'string' && decoded.phone_number.trim().length > 0
+      ? decoded.phone_number.trim()
+      : null;
 
   return Object.freeze({
     uid: decoded.uid,
-    email: typeof decoded.email === "string" ? decoded.email : String(data.email ?? ""),
-    role: role as NextRbacRole,
+    email: typeof decoded.email === 'string' ? decoded.email : '',
+    role,
     status,
-    shopId,
+    tenantId,
+    shopId: tenantId,
     consumerPhone,
+    tierVersion,
     authTimeMs,
   });
 }

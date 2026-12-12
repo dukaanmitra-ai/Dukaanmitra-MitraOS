@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="hi">
 <head>
 <meta charset="utf-8">
@@ -16,7 +16,7 @@
   --text: #1a202c;
   --muted: #64748b;
   --border: #e2e8f0;
-  --success: #16a34a;
+  --success: #15803d;
   --danger: #dc2626;
   --radius: 12px;
 }
@@ -658,7 +658,7 @@ async function loadAdminTelemetry() {
           <div style="font-weight:700; color:#92400e; font-size:13px;">?? Pending Financial Proposal: ${escapeHtml(currentSession.action_title || 'Ledger Entry')}</div>
           <div style="font-size:12px; margin:4px 0;">Amount: <b>?${currentSession.amount || 0}</b> | Status: <code>${currentSession.proposal_status || 'PENDING'}</code></div>
           <div style="display:flex; gap:8px; margin-top:8px;">
-            <button onclick="sendPresetMessage('1')" style="background:#16a34a; font-size:12px; padding:6px 12px;">? Approve (Send 1)</button>
+            <button onclick="sendPresetMessage('1')" style="background:#15803d; font-size:12px; padding:6px 12px;">? Approve (Send 1)</button>
             <button onclick="sendPresetMessage('2')" class="secondary" style="background:#dc2626; color:white; font-size:12px; padding:6px 12px; border:none;">? Reject (Send 2)</button>
           </div>
         </div>

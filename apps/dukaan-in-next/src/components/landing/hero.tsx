@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 import { Button } from '@/components/ui/button';
 import { Link, useRouter } from '@/i18n/routing';
 import { ArrowRight, ScrollText, CheckCircle2 } from 'lucide-react';
@@ -9,6 +9,7 @@ import { WhatsAppSimulation } from './whatsapp-simulation';
 
 export const LandingHero = () => {
   const router = useRouter();
+  const prefersReducedMotion = Boolean(useReducedMotion());
 
   return (
     <div className="relative min-h-[100vh] lg:min-h-screen flex flex-col items-center justify-center pt-24 pb-20 overflow-hidden selection:bg-mercantile-gold/30 selection:text-mercantile-ink">
@@ -103,8 +104,8 @@ export const LandingHero = () => {
               
               {/* Floating Industrial Details */}
               <motion.div 
-                animate={{ y: [0, -10, 0] }}
-                transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
+                animate={prefersReducedMotion ? { y: 0 } : { y: [0, -10, 0] }}
+                transition={prefersReducedMotion ? { duration: 0 } : { duration: 6, repeat: Infinity, ease: "easeInOut" }}
                 className="absolute -top-6 -right-6 bg-white dark:bg-zinc-900 border-2 border-mercantile-ink p-4 shadow-2xl z-30 min-w-[160px]"
               >
                 <div className="text-[10px] font-mono-ledger uppercase text-muted-foreground mb-1">Entry Confirmed</div>

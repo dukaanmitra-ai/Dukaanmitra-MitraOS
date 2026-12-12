@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { ShieldCheck, Lock, Smartphone, Zap } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -13,6 +13,7 @@ export default function HoldVerificationGate({
 }: {
   children: React.ReactNode;
 }) {
+  const prefersReducedMotion = Boolean(useReducedMotion());
   const [mounted, setMounted] = useState(false);
   const [isVerified, setIsVerified] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -109,13 +110,21 @@ export default function HoldVerificationGate({
               <div className="flex flex-col items-center text-center space-y-6">
                 <div className="relative">
                   <motion.div 
-                    animate={isHolding ? { scale: [1, 1.1, 1], rotate: [0, 5, -5, 0] } : {}}
-                    transition={{ repeat: Infinity, duration: 2 }}
+                    animate={
+                      isHolding && !prefersReducedMotion
+                        ? { scale: [1, 1.1, 1], rotate: [0, 5, -5, 0] }
+                        : { scale: 1, rotate: 0 }
+                    }
+                    transition={
+                      isHolding && !prefersReducedMotion
+                        ? { repeat: Infinity, duration: 2 }
+                        : { duration: 0 }
+                    }
                     className="flex h-20 w-20 items-center justify-center rounded-3xl bg-[#25D366]/10 text-[#25D366] shadow-[0_0_30px_rgba(37,211,102,0.2)]"
                   >
                     {isVerified ? <ShieldCheck size={40} /> : <Lock size={40} />}
                   </motion.div>
-                  {isHolding && (
+                  {isHolding && !prefersReducedMotion && (
                     <motion.div 
                       className="absolute inset-0 rounded-3xl border-2 border-[#25D366]"
                       initial={{ scale: 1, opacity: 1 }}
@@ -158,7 +167,7 @@ export default function HoldVerificationGate({
                     />
                     
                     <span className="relative z-10 flex items-center justify-center gap-2">
-                      {isHolding ? <Zap size={16} className="animate-pulse" /> : <Smartphone size={16} />}
+                      {isHolding ? <Zap size={16} className="motion-safe:animate-pulse" /> : <Smartphone size={16} />}
                       {progress > 0 ? `${Math.round(progress)}% Verified` : "Hold to Unlock"}
                     </span>
                   </motion.button>
