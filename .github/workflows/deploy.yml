@@ -166,6 +166,7 @@ jobs:
 
       - name: Build Core Engine & WhatsApp Gateway
         run: |
+          npm --prefix apps/core-engine run prisma:generate
           npm --prefix apps/core-engine run build
           npm --prefix apps/whatsapp-gateway run build
 
