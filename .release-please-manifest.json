@@ -1,10 +1,10 @@
 {
-  ".": "2.1.0",
-  "apps/mitra-os-web": "3.0.0",
-  "apps/core-engine": "1.0.0",
-  "apps/dukaan-in-next": "1.0.0",
-  "apps/ai-services": "1.0.0",
-  "apps/whatsapp-gateway": "1.0.0",
-  "packages/enterprise-agents": "1.0.0",
-  "sdks/dukaan-mitra-sdk": "1.0.0"
+  ".": "2.2.0",
+  "apps/mitra-os-web": "3.1.0",
+  "apps/core-engine": "1.1.0",
+  "apps/dukaan-in-next": "1.1.0",
+  "apps/ai-services": "1.1.0",
+  "apps/whatsapp-gateway": "1.1.0",
+  "packages/enterprise-agents": "1.1.0",
+  "sdks/dukaan-mitra-sdk": "1.1.0"
 }

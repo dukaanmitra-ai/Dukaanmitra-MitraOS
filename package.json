@@ -1,7 +1,7 @@
 {
   "name": "dukaanmitra-mobile-app",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.2.0",
   "type": "module",
   "scripts": {
     "prepare": "node -e \"const fs=require('fs'),path=require('path'),cp=require('child_process');const bin=path.join('node_modules','.bin',process.platform==='win32'?'lefthook.cmd':'lefthook');if(!process.env.CI&&fs.existsSync('.git')&&fs.existsSync(bin))cp.execSync('lefthook install',{stdio:'inherit'})\"",

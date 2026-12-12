@@ -1,6 +1,6 @@
 {
   "name": "@dukaanmitra/enterprise-agents",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "DukaanMitra 20-Agent Autonomous Retail Superintelligence Swarm",
   "main": "index.ts",
   "dependencies": {
