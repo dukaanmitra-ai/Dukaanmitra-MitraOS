@@ -3,68 +3,54 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ===============================================================
-    // Assumed Data Model
-    // ===============================================================
-    //
-    // Collection: stores
-    // Document ID: storeId
-    // Fields:
-    //   - id: string (required)
-    //   - name: string (required)
-    //   - ownerUid: string (required, immutable)
-    //   - whatsappNumber: string (required)
-    //   - createdAt: timestamp (required)
-    //   - totalSales: number
-    //   - totalUdhaar: number
-    //
-    // Collection: stores/{storeId}/transactions
-    // Document ID: transactionId
-    // Fields:
-    //   - id: string (required)
-    //   - storeId: string (required)
-    //   - customerId: string (optional)
-    //   - type: string (required, enum: ["sale", "udhaar", "payment"])
-    //   - amount: number (required)
-    //   - description: string
-    //   - timestamp: timestamp (required)
-    //
-    // Collection: stores/{storeId}/customers
-    // Document ID: customerId
-    // Fields:
-    //   - id: string (required)
-    //   - storeId: string (required)
-    //   - name: string (required)
-    //   - whatsappNumber: string
-    //   - balance: number
-    //   - lastTransactionAt: timestamp
-    //
-    // Collection: admins
-    // Document ID: adminUid
-    // Fields:
-    //   - uid: string (required)
-    //   - email: string (required)
-    //   - role: string (required, enum: ["superadmin"])
-    //
+    // MitraOS Web — Canonical 5-Tier RBAC Firestore Rules
+    // Uses signed Firebase Auth custom claims (`role`, `tenantId`,
+    // `status`, `tierVersion`). Hardcoded admin emails removed.
     // ===============================================================
 
-    // ===============================================================
-    // Helper Functions
-    // ===============================================================
-    
     function isSignedIn() {
-      return request.auth != null;
+      return request.auth != null && request.auth.uid is string;
     }
 
-    function isAuthenticated() {
-      return isSignedIn();
+    function hasValidClaims() {
+      return isSignedIn() &&
+        request.auth.token.tierVersion == 1 &&
+        request.auth.token.status == 'active' &&
+        request.auth.token.role in ['super_admin', 'sales_rep', 'delivery_lead', 'finance', 'client'];
     }
 
-    function isEmailVerified() {
-      return isSignedIn();
+    function hasRole(role) {
+      return hasValidClaims() && request.auth.token.role == role;
+    }
+
+    function isSuperAdmin() {
+      return hasRole('super_admin');
+    }
+
+    function isFinance() {
+      return hasRole('finance');
+    }
+
+    function isSalesRep() {
+      return hasRole('sales_rep');
+    }
+
+    function isDeliveryLead() {
+      return hasRole('delivery_lead');
+    }
+
+    function isClient() {
+      return hasRole('client');
+    }
+
+    function belongsToTenant(storeId) {
+      return hasValidClaims() &&
+        request.auth.token.tenantId is string &&
+        request.auth.token.tenantId == storeId;
     }
 
     function isValidId(id) {
-       return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function incoming() {
@@ -75,98 +61,91 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isAdmin() {
-      return isSignedIn() && 
-        (exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-         request.auth.token.email == "AMITSHARMA99976@gmail.com");
-    }
-
-    function isStoreOwner(storeId) {
-      return isSignedIn() && 
-        get(/databases/$(database)/documents/stores/$(storeId)).data.ownerUid == request.auth.uid;
-    }
-
-    // Validation Helpers
     function isValidStore(data) {
       return data.keys().hasAll(['name', 'ownerUid', 'whatsappNumber']) &&
-             data.name is string && data.name.size() > 0 && data.name.size() < 100 &&
-             data.ownerUid == request.auth.uid;
+        data.name is string && data.name.size() > 0 && data.name.size() < 100;
     }
 
     function isValidTransaction(data) {
-      return data.keys().hasAll(['type', 'amount']) &&
-             data.type in ["sale", "udhaar", "payment"] &&
-             data.amount is number && data.amount > 0;
+      return data.keys().hasAll(['type', 'amount', 'approvedBy', 'approvalRole']) &&
+        data.type in ['sale', 'udhaar', 'payment'] &&
+        data.amount is number && data.amount > 0 &&
+        data.approvedBy == request.auth.uid &&
+        data.approvalRole == request.auth.token.role &&
+        data.approvalRole in ['super_admin', 'finance'];
     }
 
     function isValidCustomer(data) {
       return data.keys().hasAll(['name']) &&
-             data.name is string && data.name.size() > 0 && data.name.size() < 100;
+        data.name is string && data.name.size() > 0 && data.name.size() < 100;
     }
-
-    // ===============================================================
-    // Rules
-    // ===============================================================
 
     // Default Deny
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // Stores
+    // Stores (tenant-scoped by custom claim tenantId)
     match /stores/{storeId} {
-      allow read: if isSignedIn() && (existing().ownerUid == request.auth.uid || isAdmin());
-      allow create: if isEmailVerified() && isValidStore(incoming()) && isValidId(storeId);
-      allow update: if (existing().ownerUid == request.auth.uid || isAdmin()) && 
-                    isValidStore(incoming()) && 
-                    incoming().ownerUid == existing().ownerUid &&
-                    incoming().diff(existing()).affectedKeys().hasOnly(['name', 'whatsappNumber', 'totalSales', 'totalUdhaar']);
-      allow delete: if isAdmin();
+      allow read: if isSuperAdmin() || belongsToTenant(storeId);
+      allow create: if isSuperAdmin() && isValidStore(incoming()) && isValidId(storeId);
+      allow update: if (isSuperAdmin() || (isClient() && belongsToTenant(storeId))) &&
+        isValidStore(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'whatsappNumber', 'totalSales', 'totalUdhaar']);
+      allow delete: if isSuperAdmin();
 
-      // Transactions
+      // Transactions (financial ledger — only super_admin or tenant finance can commit)
       match /transactions/{transactionId} {
-        allow read: if isStoreOwner(storeId) || isAdmin();
-        allow create: if isStoreOwner(storeId) && isValidTransaction(incoming()) && isValidId(transactionId);
-        allow update: if isAdmin();
-        allow delete: if isAdmin();
+        allow read: if isSuperAdmin() || (belongsToTenant(storeId) && (isClient() || isFinance()));
+        allow create: if (isSuperAdmin() || (isFinance() && belongsToTenant(storeId))) &&
+          isValidTransaction(incoming()) &&
+          isValidId(transactionId);
+        allow update, delete: if false;
       }
 
       // Customers
       match /customers/{customerId} {
-        allow read: if isStoreOwner(storeId) || isAdmin();
-        allow create: if isStoreOwner(storeId) && isValidCustomer(incoming()) && isValidId(customerId);
-        allow update: if (isStoreOwner(storeId) || isAdmin()) && 
-                      isValidCustomer(incoming()) &&
-                      incoming().diff(existing()).affectedKeys().hasOnly(['name', 'whatsappNumber', 'balance', 'lastTransactionAt']);
-        allow delete: if isAdmin();
+        allow read: if isSuperAdmin() || (belongsToTenant(storeId) && (isClient() || isFinance() || isDeliveryLead() || isSalesRep()));
+        allow create: if (isSuperAdmin() || (isClient() && belongsToTenant(storeId))) &&
+          isValidCustomer(incoming()) &&
+          isValidId(customerId);
+        allow update: if (isSuperAdmin() || (isClient() && belongsToTenant(storeId))) &&
+          isValidCustomer(incoming()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'whatsappNumber', 'balance', 'lastTransactionAt']);
+        allow delete: if isSuperAdmin();
       }
     }
 
-    // Mem0g Graph Memory
+    // Mem0g Graph Memory (strictly tenant-scoped, no public demo-mode bypass)
     match /memory_nodes/{nodeId} {
-      allow read: if isAuthenticated() && (resource.data.storeId == 'demo-mode' || isStoreOwner(resource.data.storeId) || isAdmin());
-      allow create: if isAuthenticated();
-      allow update: if isAuthenticated() && (isStoreOwner(resource.data.storeId) || isAdmin());
-      allow delete: if isAdmin();
+      allow read: if isSuperAdmin() || (resource.data.storeId is string && belongsToTenant(resource.data.storeId));
+      allow create: if isSuperAdmin() || (incoming().storeId is string && belongsToTenant(incoming().storeId) && (isClient() || isFinance()));
+      allow update: if isSuperAdmin() || (resource.data.storeId is string && belongsToTenant(resource.data.storeId) && (isClient() || isFinance()));
+      allow delete: if isSuperAdmin();
     }
 
     match /memory_relations/{relId} {
-      allow read: if isAuthenticated() && (resource.data.storeId == 'demo-mode' || isStoreOwner(resource.data.storeId) || isAdmin());
-      allow create: if isAuthenticated();
-      allow update: if isAuthenticated() && (isStoreOwner(resource.data.storeId) || isAdmin());
-      allow delete: if isAdmin();
+      allow read: if isSuperAdmin() || (resource.data.storeId is string && belongsToTenant(resource.data.storeId));
+      allow create: if isSuperAdmin() || (incoming().storeId is string && belongsToTenant(incoming().storeId) && (isClient() || isFinance()));
+      allow update: if isSuperAdmin() || (resource.data.storeId is string && belongsToTenant(resource.data.storeId) && (isClient() || isFinance()));
+      allow delete: if isSuperAdmin();
     }
 
-    // Admins
+    // Admins (super_admin only)
     match /admins/{adminUid} {
-      allow read: if isAuthenticated() && (request.auth.uid == adminUid || isAdmin());
-      allow write: if isAdmin();
+      allow read: if isSuperAdmin() || (hasValidClaims() && request.auth.uid == adminUid);
+      allow write: if isSuperAdmin();
     }
 
-    // Merchants
+    // Merchants (strictly self-read or super_admin; no role/status self-escalation)
     match /merchants/{merchantUid} {
-      allow read: if isAuthenticated() && (request.auth.uid == merchantUid || isAdmin());
-      allow write: if isAuthenticated() && (request.auth.uid == merchantUid || isAdmin());
+      allow read: if isSuperAdmin() || (hasValidClaims() && request.auth.uid == merchantUid);
+      allow create: if false;
+      allow update: if isSuperAdmin() ||
+        (hasValidClaims() && request.auth.uid == merchantUid &&
+          !incoming().diff(existing()).affectedKeys().hasAny(['role', 'status', 'tenantId', 'shopId', 'tierVersion']));
+      allow delete: if isSuperAdmin();
     }
   }
 }

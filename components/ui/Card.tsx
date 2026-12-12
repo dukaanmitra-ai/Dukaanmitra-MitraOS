@@ -67,7 +67,7 @@ const CardDescription = React.forwardRef<
   <p
     ref={ref}
     className={cn(
-      "text-slate-500 text-sm font-bold leading-relaxed italic opacity-80 uppercase tracking-tight",
+      "text-slate-600 text-sm font-bold leading-relaxed italic uppercase tracking-tight",
       className,
     )}
     {...props}

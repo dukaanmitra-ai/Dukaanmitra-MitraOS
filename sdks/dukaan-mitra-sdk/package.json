@@ -7,6 +7,9 @@
   "scripts": {
     "build": "tsc"
   },
+  "devDependencies": {
+    "typescript": "^5.5.3"
+  },
   "keywords": ["dukaanmitra", "retail", "pos", "kirana", "sdk", "whatsapp"],
   "author": "DukaanMitra AI Engineering",
   "license": "Apache-2.0"

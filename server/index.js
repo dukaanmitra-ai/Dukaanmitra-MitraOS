@@ -46,7 +46,7 @@ function send(res, status, body, headers) {
   const h = {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "X-Content-Type-Options": "nosniff",
     ...(headers || {}),
   };
@@ -143,7 +143,13 @@ const server = http.createServer(async (req, res) => {
     const query = Object.fromEntries(url.searchParams.entries());
     const body = req.method === "POST" || req.method === "PUT" ? await readBody(req) : {};
     const started = Date.now();
-    const result = await handle({ method: req.method, pathname, query, body });
+    const result = await handle({
+      method: req.method,
+      pathname,
+      query,
+      body,
+      headers: req.headers || {},
+    });
     console.log(
       "[api]",
       req.method,
