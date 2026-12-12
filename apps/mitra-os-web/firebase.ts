@@ -3,7 +3,10 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 
-const env = (typeof import.meta !== 'undefined' && import.meta.env) ? import.meta.env : ({} as Record<string, string | undefined>);
+const env =
+  typeof import.meta !== 'undefined' && import.meta.env
+    ? (import.meta.env as Record<string, string | undefined>)
+    : {};
 
 const firebaseConfig = {
   apiKey: env.VITE_FIREBASE_API_KEY || 'demo-api-key',
@@ -14,9 +17,9 @@ const firebaseConfig = {
   appId: env.VITE_FIREBASE_APP_ID || '1:000000000000:web:0000000000000000000000',
 };
 
-const firestoreDatabaseId = env.VITE_FIREBASE_DATABASE_ID;
-
 // Initialize Firebase SDK
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-export const db = firestoreDatabaseId ? getFirestore(app, firestoreDatabaseId) : getFirestore(app);
+export const db = env.VITE_FIREBASE_DATABASE_ID
+  ? getFirestore(app, env.VITE_FIREBASE_DATABASE_ID)
+  : getFirestore(app);
 export const auth = getAuth(app);
