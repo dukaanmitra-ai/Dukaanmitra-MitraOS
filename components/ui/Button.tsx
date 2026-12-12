@@ -27,14 +27,15 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ) => {
     const variants = {
       primary:
-        "bg-indigo-600 text-white hover:bg-indigo-700 shadow-lg shadow-indigo-100",
+        "bg-indigo-600 text-white hover:bg-indigo-700 shadow-lg shadow-indigo-100 focus-visible:ring-indigo-600",
       secondary:
-        "bg-slate-900 text-white hover:bg-slate-800 shadow-lg shadow-slate-200",
+        "bg-slate-900 text-white hover:bg-slate-800 shadow-lg shadow-slate-200 focus-visible:ring-slate-900",
       outline:
-        "border-[3px] border-slate-500 text-slate-700 hover:bg-slate-50 hover:border-slate-700",
-      ghost: "text-slate-600 hover:bg-slate-100",
+        "border-[3px] border-slate-500 text-slate-700 hover:bg-slate-50 hover:border-slate-700 focus-visible:ring-indigo-600",
+      ghost:
+        "text-slate-600 hover:bg-slate-100 focus-visible:ring-indigo-600",
       danger:
-        "bg-rose-600 text-white hover:bg-rose-700 shadow-lg shadow-rose-100",
+        "bg-rose-600 text-white hover:bg-rose-700 shadow-lg shadow-rose-100 focus-visible:ring-rose-600",
     };
 
     const sizes = {
@@ -49,7 +50,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       <button
         ref={ref}
         className={cn(
-          "inline-flex items-center justify-center gap-3 font-black uppercase tracking-[0.15em] italic transition-all active:scale-95 disabled:opacity-50 disabled:pointer-events-none select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2",
+          "inline-flex items-center justify-center gap-3 font-black uppercase tracking-[0.15em] italic transition-all active:scale-95 disabled:opacity-50 disabled:pointer-events-none select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-transparent focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-white",
           variants[variant],
           sizes[size],
           className,
