@@ -1,6 +1,6 @@
 # Multi-stage production container for DukaanMitra-OS
 # Stage 1: Build TypeScript Core Engine
-FROM node:22-alpine AS core-builder
+FROM node:22-bookworm-slim AS core-builder
 WORKDIR /app
 COPY apps/core-engine/package*.json ./apps/core-engine/
 COPY apps/core-engine/prisma ./apps/core-engine/prisma

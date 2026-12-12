@@ -10,6 +10,7 @@ import {
   mapGlobalMetricsDoc,
   mapInsightDoc,
   mapLedgerDoc,
+  mapMrrSnapshotDoc,
   mapMvpRoleToLegacyRole,
   mapOrderDoc,
   mapShopDoc,
@@ -46,6 +47,7 @@ import {
 import {
   getAllShops,
   getGlobalMetrics,
+  getMrrSnapshots,
 } from "../../services/adapters/adminAdapter";
 import {
   authenticatedApiRequest,
@@ -521,5 +523,44 @@ describe("Authenticated API Client Boundary", () => {
       code: "FORBIDDEN",
       statusCode: 403,
     });
+  });
+});
+
+describe("MRR Snapshot History Adapter & RBAC", () => {
+  it("maps MRR snapshot documents with variance deltas", () => {
+    const mapped = mapMrrSnapshotDoc("2026-11", {
+      periodKey: "2026-11",
+      mrr: 55000,
+      previousMrr: 50000,
+      forecastedMrr: 52000,
+      varianceAmount: 3000,
+      variancePct: 5.77,
+      nextPeriodForecastMrr: 57500,
+      activeSubscriptions: 22,
+      activeTrials: 5,
+      churnedShops: 1,
+      totalShops: 28,
+      trialToPaidConversionRate: 78.5,
+      capturedAt: 1_764_000_000_000,
+    });
+
+    expect(mapped.periodKey).toBe("2026-11");
+    expect(mapped.mrr).toBe(55000);
+    expect(mapped.varianceAmount).toBe(3000);
+    expect(mapped.variancePct).toBe(5.77);
+    expect(mapped.nextPeriodForecastMrr).toBe(57500);
+  });
+
+  it("denies ordinary shop owner access to MRR snapshot history", async () => {
+    const ownerSession = makeSession({ role: "client", canAccessAdmin: false });
+    await expect(getMrrSnapshots(ownerSession)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+  });
+
+  it("permits finance role session check before Firestore query", () => {
+    const financeSession = makeSession({ role: "finance", canAccessAdmin: false });
+    expect(() => assertAdminAccess(financeSession, { allowFinance: true })).not.toThrow();
+    expect(() => assertAdminAccess(financeSession)).toThrow(AdapterError);
   });
 });

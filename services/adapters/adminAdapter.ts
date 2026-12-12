@@ -12,6 +12,7 @@ import { getFirebaseDb } from "../../firebase";
 import { assertAdminAccess } from "./authAdapter";
 import {
   mapGlobalMetricsDoc,
+  mapMrrSnapshotDoc,
   mapShopDoc,
   mapShopToAdminSummary,
   normalizeFirestoreError,
@@ -21,8 +22,11 @@ import {
   type AdminShopSummary,
   type AuthSession,
   type GlobalAdminMetrics,
+  type MrrSnapshot,
   type SubscriptionCallbacks,
 } from "./types";
+
+const MAX_MRR_SNAPSHOTS = 6;
 
 /**
  * Reads `metrics/global` strictly for `super_admin`.
@@ -43,6 +47,35 @@ export async function getGlobalMetrics(
     return mapGlobalMetricsDoc(snap.id, snap.data());
   } catch (error) {
     throw normalizeFirestoreError(error, "Failed to load global admin metrics.");
+  }
+}
+
+/**
+ * Reads bounded historical MRR snapshots and forecast variance deltas from
+ * `metrics/global/mrr_snapshots` strictly for `super_admin` or `finance` roles.
+ */
+export async function getMrrSnapshots(
+  session: AuthSession | null | undefined,
+  options: { limit?: number } = {},
+  deps: { firestore?: Firestore } = {},
+): Promise<MrrSnapshot[]> {
+  assertAdminAccess(session, { allowFinance: true });
+  const firestore = deps.firestore ?? getFirebaseDb();
+  const maxItems = Math.min(Math.max(options.limit ?? MAX_MRR_SNAPSHOTS, 1), MAX_MRR_SNAPSHOTS);
+
+  try {
+    const snap = await getDocs(
+      query(collection(firestore, "metrics", "global", "mrr_snapshots")),
+    );
+    const snapshots = snap.docs.map((d) => mapMrrSnapshotDoc(d.id, d.data()));
+    snapshots.sort((a, b) => {
+      const timeDiff = (b.capturedAtMs ?? 0) - (a.capturedAtMs ?? 0);
+      if (timeDiff !== 0) return timeDiff;
+      return b.periodKey.localeCompare(a.periodKey);
+    });
+    return snapshots.slice(0, maxItems);
+  } catch (error) {
+    throw normalizeFirestoreError(error, "Failed to load MRR snapshot history.");
   }
 }
 
