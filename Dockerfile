@@ -1,6 +1,6 @@
 # Multi-stage production container for DukaanMitra-OS
 # Stage 1: Build TypeScript Core Engine (Debian Bookworm glibc to match runtime)
-FROM node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS core-builder
+FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS core-builder
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -40,6 +40,7 @@ COPY --from=core-builder /app/apps/core-engine/node_modules ./apps/core-engine/n
 COPY apps/core-engine/prisma ./apps/core-engine/prisma
 COPY apps/core-engine/package.json ./apps/core-engine/
 COPY apps/ai-services ./apps/ai-services
+COPY packages/rbac-policy ./packages/rbac-policy
 COPY scripts ./scripts
 COPY package.json ./
 

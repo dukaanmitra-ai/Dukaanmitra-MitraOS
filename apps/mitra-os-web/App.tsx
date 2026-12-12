@@ -183,13 +183,17 @@ export default function App() {
 
   const ProtectedRoute = ({ children, adminOnly = false }: { children: React.ReactNode, adminOnly?: boolean }) => {
     if (loading) return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-white">
+      <div
+        role="status"
+        aria-live="polite"
+        className="min-h-screen flex flex-col items-center justify-center bg-white"
+      >
         <div className="relative group">
-          <div className="w-20 h-20 bg-indigo-600 rounded-[1.5rem] flex items-center justify-center shadow-[8px_8px_0px_0px_rgba(15,23,42,1)] animate-bounce">
-            <span className="text-white text-4xl font-black italic">D</span>
+          <div className="w-20 h-20 bg-indigo-600 rounded-[1.5rem] flex items-center justify-center shadow-[8px_8px_0px_0px_rgba(15,23,42,1)] motion-safe:animate-pulse motion-reduce:animate-none">
+            <span className="text-white text-4xl font-black italic" aria-hidden="true">D</span>
           </div>
           <div className="absolute -bottom-16 left-1/2 -translate-x-1/2 whitespace-nowrap">
-             <p className="text-slate-900 font-black uppercase tracking-[0.3em] text-[10px] italic animate-pulse">Initialising Munim AI v2.0...</p>
+             <p className="text-slate-900 font-black uppercase tracking-[0.3em] text-[10px] italic">Initialising Munim AI v2.0...</p>
           </div>
         </div>
       </div>
@@ -311,16 +315,16 @@ export default function App() {
                   </Card>
                   <div className="mt-12 flex gap-4">
                      <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-slate-400">
-                        <div className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse" />
+                        <div className="w-2 h-2 bg-emerald-500 rounded-full" aria-hidden="true" />
                         End-to-End Encrypted
                      </div>
                      <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-slate-400">
-                        <div className="w-2 h-2 bg-indigo-500 rounded-full animate-pulse" />
+                        <div className="w-2 h-2 bg-indigo-500 rounded-full" aria-hidden="true" />
                         Agent Swarm Routed
                      </div>
                   </div>
                 </div>
-              ) : <div className="min-h-screen flex items-center justify-center font-black italic uppercase text-slate-400 text-2xl animate-pulse">Synchronizing Data...</div>}
+              ) : <div role="status" aria-live="polite" className="min-h-screen flex items-center justify-center font-black italic uppercase text-slate-400 text-2xl">Synchronizing Data...</div>}
             </ProtectedRoute>
           } />
 

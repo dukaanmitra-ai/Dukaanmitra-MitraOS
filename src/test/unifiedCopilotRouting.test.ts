@@ -7,9 +7,11 @@ import type { ServerAuthContext } from "../../server/security/authContext";
 const ownerCtx: ServerAuthContext = {
   uid: "owner_1",
   email: "owner@shop.in",
-  role: "owner",
+  role: "client",
+  tenantId: "shop_alpha",
   shopId: "shop_alpha",
   status: "active",
+  tierVersion: 1,
   authTimeMs: Date.now() - 10_000,
   sessionRevokedAtMs: null,
 };
@@ -57,6 +59,10 @@ describe("Unified Groq Copilot Routing (/api/v1/ai/*)", () => {
         verifyIdToken: async () => ({
           uid: ownerCtx.uid,
           email: ownerCtx.email,
+          role: ownerCtx.role,
+          tenantId: ownerCtx.tenantId,
+          status: ownerCtx.status,
+          tierVersion: ownerCtx.tierVersion,
           auth_time: Math.floor(ownerCtx.authTimeMs / 1000),
         }),
         loadUserProfile: async () => ({
@@ -109,6 +115,10 @@ describe("Unified Groq Copilot Routing (/api/v1/ai/*)", () => {
         verifyIdToken: async () => ({
           uid: ownerCtx.uid,
           email: ownerCtx.email,
+          role: ownerCtx.role,
+          tenantId: ownerCtx.tenantId,
+          status: ownerCtx.status,
+          tierVersion: ownerCtx.tierVersion,
           auth_time: Math.floor(ownerCtx.authTimeMs / 1000),
         }),
         loadUserProfile: async () => ({

@@ -20,8 +20,8 @@ export const brandColors = {
 
   // Semantic Colors
   semantic: {
-    success: '#16a34a',
-    warning: '#f59e0b',
+    success: '#15803d',
+    warning: '#b45309',
     error: '#dc2626',
     info: '#2563eb',
   },
