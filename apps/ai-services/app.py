@@ -1,10 +1,16 @@
 import os, json, re, sqlite3, uuid, hmac, hashlib
 from datetime import datetime, timezone
 from typing import Optional
-from fastapi import FastAPI, Request, HTTPException, UploadFile, File, Header
+from fastapi import Depends, FastAPI, Request, HTTPException, UploadFile, File, Header
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from governance import (
+    APPROVER_ROLES,
+    GovernanceAuthContext,
+    require_governance_auth,
+    verify_tenant_membership,
+)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.getenv("DUKAANMITRA_DB", os.path.join(BASE_DIR, "dukaanmitra.db"))
@@ -325,27 +331,70 @@ def agent_command(body: CommandIn):
         return result
 
 @app.post("/api/agent/actions/{action_id}/confirm")
-def confirm_action(action_id: str, body: ConfirmIn):
+def confirm_action(
+    action_id: str,
+    body: ConfirmIn,
+    request: Request,
+    auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(APPROVER_ROLES)),
+):
     with db() as c:
-        a=c.execute("SELECT * FROM pending_actions WHERE id=?",(action_id,)).fetchone()
-        if not a: raise HTTPException(404,"Pending action not found")
-        if a["status"]!="pending": raise HTTPException(409,"Action is no longer pending")
-        require_role(role_for(c,a["business_id"],a["actor_id"]),{"owner","manager"})
+        a = c.execute("SELECT * FROM pending_actions WHERE id=?", (action_id,)).fetchone()
+        if not a:
+            raise HTTPException(404, "Pending action not found")
+        verify_tenant_membership(c, auth_ctx, a["business_id"], request=request)
+        if a["status"] != "pending":
+            raise HTTPException(409, "Action is no longer pending")
+        if a["actor_id"] and a["actor_id"] == auth_ctx.user_id:
+            audit(
+                c,
+                a["business_id"],
+                "agent.action.self_approval_blocked",
+                "pending_action",
+                action_id,
+                auth_ctx.user_id,
+                {"requester_id": a["actor_id"], "role": auth_ctx.role},
+            )
+            c.commit()
+            raise HTTPException(403, "Maker-checker violation: Requester cannot approve their own action")
         if not body.approve:
-            c.execute("UPDATE pending_actions SET status='rejected' WHERE id=?",(action_id,))
-            audit(c,a["business_id"],"agent.action.rejected","pending_action",action_id,a["actor_id"])
-            return {"status":"rejected"}
-        p=json.loads(a["payload_json"])
-        prod=c.execute("SELECT * FROM products WHERE id=? AND business_id=?",(p["product_id"],a["business_id"])).fetchone()
-        if not prod: raise HTTPException(404,"Product no longer exists")
-        newq=prod["quantity"]+p["delta"]
-        if newq<0: raise HTTPException(400,"Stock cannot become negative")
-        ts=now()
-        c.execute("UPDATE products SET quantity=?,updated_at=? WHERE id=?",(newq,ts,p["product_id"]))
-        c.execute("INSERT INTO stock_movements VALUES(?,?,?,?,?,?,?)",(str(uuid.uuid4()),a["business_id"],p["product_id"],p["delta"],p["reason"],a["actor_id"],ts))
-        c.execute("UPDATE pending_actions SET status='approved' WHERE id=?",(action_id,))
-        audit(c,a["business_id"],"agent.action.approved","product",p["product_id"],a["actor_id"],{"delta":p["delta"],"new_quantity":newq})
-        return {"status":"approved","quantity":newq}
+            c.execute("UPDATE pending_actions SET status='rejected' WHERE id=?", (action_id,))
+            audit(
+                c,
+                a["business_id"],
+                "agent.action.rejected",
+                "pending_action",
+                action_id,
+                auth_ctx.user_id,
+                {"requester_id": a["actor_id"], "approver_role": auth_ctx.role},
+            )
+            return {"status": "rejected", "decided_by": auth_ctx.user_id}
+        p = json.loads(a["payload_json"])
+        prod = c.execute("SELECT * FROM products WHERE id=? AND business_id=?", (p["product_id"], a["business_id"])).fetchone()
+        if not prod:
+            raise HTTPException(404, "Product no longer exists")
+        newq = prod["quantity"] + p["delta"]
+        if newq < 0:
+            raise HTTPException(400, "Stock cannot become negative")
+        ts = now()
+        c.execute("UPDATE products SET quantity=?,updated_at=? WHERE id=?", (newq, ts, p["product_id"]))
+        c.execute("INSERT INTO stock_movements VALUES(?,?,?,?,?,?,?)", (str(uuid.uuid4()), a["business_id"], p["product_id"], p["delta"], p["reason"], auth_ctx.user_id, ts))
+        c.execute("UPDATE pending_actions SET status='approved' WHERE id=?", (action_id,))
+        audit(
+            c,
+            a["business_id"],
+            "agent.action.approved",
+            "product",
+            p["product_id"],
+            auth_ctx.user_id,
+            {
+                "delta": p["delta"],
+                "new_quantity": newq,
+                "requester_id": a["actor_id"],
+                "approver_id": auth_ctx.user_id,
+                "approver_role": auth_ctx.role,
+            },
+        )
+        return {"status": "approved", "quantity": newq, "approved_by": auth_ctx.user_id}
 
 @app.get("/api/businesses/{business_id}/audit")
 def audit_history(business_id: str, limit: int = 100):

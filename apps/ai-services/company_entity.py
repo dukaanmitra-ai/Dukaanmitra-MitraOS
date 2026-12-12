@@ -181,23 +181,75 @@ class CompanyService:
         return {"branch_id": bid, "branch_name": branch_name, "status": "active"}
 
 def register_company_routes(app, db_path: str):
-    from fastapi import HTTPException
+    from fastapi import Depends, HTTPException, Request
+    from governance import (
+        GovernanceAuthContext,
+        record_audit,
+        require_governance_auth,
+        verify_tenant_membership,
+    )
+
+    company_read_roles = frozenset({"super_admin", "finance", "operations", "owner", "manager", "franchise_admin"})
+    company_write_roles = frozenset({"super_admin", "finance", "owner"})
+    branch_write_roles = frozenset({"super_admin", "finance", "operations", "owner", "franchise_admin"})
 
     @app.post("/api/v1/company/profile")
-    def api_create_or_update_company(req: CompanyProfileRequest):
+    def api_create_or_update_company(
+        req: CompanyProfileRequest,
+        auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(company_write_roles)),
+    ):
         with sqlite3.connect(db_path) as conn:
-            return CompanyService.register_or_update_company(conn, req)
+            res = CompanyService.register_or_update_company(conn, req)
+            record_audit(
+                conn,
+                business_id=auth_ctx.business_id or "corporate",
+                action="company.profile.upserted",
+                entity_type="company_profile",
+                entity_id=res.get("company", {}).get("id"),
+                actor_id=auth_ctx.user_id,
+                details={"legal_name": req.legal_name, "cin": req.cin, "role": auth_ctx.role},
+            )
+            conn.commit()
+            return res
 
     @app.get("/api/v1/company/profile")
-    def api_get_company():
+    def api_get_company(
+        auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(company_read_roles)),
+    ):
         with sqlite3.connect(db_path) as conn:
             res = CompanyService.get_company_profile(conn)
             if "error" in res:
-                # Auto-initialize default company profile
                 return CompanyService.register_or_update_company(conn, CompanyProfileRequest())
             return res
 
     @app.post("/api/v1/company/branches")
-    def api_add_branch(company_id: str, business_id: str, branch_name: str, city: str, pincode: str):
+    def api_add_branch(
+        company_id: str,
+        business_id: str,
+        branch_name: str,
+        city: str,
+        pincode: str,
+        request: Request,
+        auth_ctx: GovernanceAuthContext = Depends(require_governance_auth(branch_write_roles)),
+    ):
         with sqlite3.connect(db_path) as conn:
-            return CompanyService.add_branch_outlet(conn, company_id, business_id, branch_name, city, pincode)
+            conn.row_factory = sqlite3.Row
+            verify_tenant_membership(conn, auth_ctx, business_id, request=request)
+            res = CompanyService.add_branch_outlet(conn, company_id, business_id, branch_name, city, pincode)
+            record_audit(
+                conn,
+                business_id=business_id,
+                action="company.branch.created",
+                entity_type="company_branch",
+                entity_id=res.get("branch_id"),
+                actor_id=auth_ctx.user_id,
+                details={
+                    "company_id": company_id,
+                    "branch_name": branch_name,
+                    "city": city,
+                    "pincode": pincode,
+                    "role": auth_ctx.role,
+                },
+            )
+            conn.commit()
+            return res

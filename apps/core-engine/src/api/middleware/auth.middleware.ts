@@ -2,7 +2,16 @@ import crypto from 'crypto';
 import { NextFunction, Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
 
-export type CoreRole = 'owner' | 'staff' | 'franchise_admin' | 'super_admin';
+export type CoreRole =
+  | 'super_admin'
+  | 'finance'
+  | 'operations'
+  | 'support'
+  | 'developer'
+  | 'owner'
+  | 'manager'
+  | 'franchise_admin'
+  | 'staff';
 
 export interface CoreAuthContext {
   readonly uid: string;
@@ -16,11 +25,16 @@ export interface CoreAuthenticatedRequest extends Request {
   rawBody?: Buffer;
 }
 
-const VALID_ROLES = new Set<CoreRole>([
-  'owner',
-  'staff',
-  'franchise_admin',
+export const VALID_ROLES = new Set<CoreRole>([
   'super_admin',
+  'finance',
+  'operations',
+  'support',
+  'developer',
+  'owner',
+  'manager',
+  'franchise_admin',
+  'staff',
 ]);
 
 export function timingSafeEqualStr(a: string, b: string): boolean {
@@ -102,9 +116,19 @@ export function requireCoreAuth(
   res: Response,
   next: NextFunction,
 ): void {
+  const configuredSecret = (process.env.CORE_ENGINE_INTERNAL_SECRET || '').trim();
+  if (!configuredSecret) {
+    res.status(503).json({
+      success: false,
+      error: 'Internal authentication secret (CORE_ENGINE_INTERNAL_SECRET) is not configured.',
+    });
+    return;
+  }
+
   const signedCtx = verifySignedCoreContext(
     req.header('x-core-auth-context'),
     req.header('x-core-auth-signature'),
+    configuredSecret,
   );
 
   if (!signedCtx) {
@@ -117,6 +141,29 @@ export function requireCoreAuth(
 
   (req as CoreAuthenticatedRequest).coreAuth = signedCtx;
   next();
+}
+
+/**
+ * Enforces deny-by-default 5-tier RBAC role allowlist on authenticated requests.
+ */
+export function requireCoreRole(allowedRoles: ReadonlySet<CoreRole>) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const ctx = (req as CoreAuthenticatedRequest).coreAuth;
+    if (!ctx) {
+      res.status(401).json({ success: false, error: 'Authentication required.' });
+      return;
+    }
+
+    if (!allowedRoles.has(ctx.role)) {
+      res.status(403).json({
+        success: false,
+        error: `Forbidden: role '${ctx.role}' is not authorized for this operation.`,
+      });
+      return;
+    }
+
+    next();
+  };
 }
 
 /**
