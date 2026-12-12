@@ -24,6 +24,13 @@ import {
   Tooltip,
   CartesianGrid,
 } from "recharts";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+  DialogClose,
+} from "./ui/Dialog";
 
 type HubTab = "downloads" | "discovery" | "gsc";
 
@@ -837,29 +844,37 @@ export const DownloadsHub: React.FC = () => {
       </section>
 
       {/* CSV Preview Modal */}
-      {previewTitle && (
-        <div
-          className="fixed inset-0 z-[250] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-label={previewTitle}
-        >
-          <div className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-4xl max-h-[82vh] flex flex-col overflow-hidden">
+      <Dialog
+        open={Boolean(previewTitle)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewTitle(null);
+        }}
+      >
+        {previewTitle && (
+          <DialogContent
+            overlayClassName="z-[250] bg-slate-900/60 backdrop-blur-xs"
+            className="z-[250] bg-white rounded-xl border border-slate-200 shadow-2xl max-w-4xl max-h-[82vh] flex flex-col overflow-hidden"
+          >
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
               <div>
-                <h3 className="text-base font-semibold text-slate-900">{previewTitle}</h3>
-                <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                  {previewRows.length > 1 ? `${previewRows.length - 1} rows` : "CSV preview"}
-                </p>
+                <DialogTitle asChild>
+                  <h3 className="text-base font-semibold text-slate-900">{previewTitle}</h3>
+                </DialogTitle>
+                <DialogDescription asChild>
+                  <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                    {previewRows.length > 1 ? `${previewRows.length - 1} rows` : "CSV preview"}
+                  </p>
+                </DialogDescription>
               </div>
-              <button
-                type="button"
-                onClick={() => setPreviewTitle(null)}
-                aria-label="Close preview"
-                className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
+              <DialogClose asChild>
+                <button
+                  type="button"
+                  aria-label="Close preview"
+                  className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </DialogClose>
             </div>
             <div className="overflow-auto flex-1">
               {previewLoading ? (
@@ -889,9 +904,9 @@ export const DownloadsHub: React.FC = () => {
                 </table>
               )}
             </div>
-          </div>
-        </div>
-      )}
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   );
 };
