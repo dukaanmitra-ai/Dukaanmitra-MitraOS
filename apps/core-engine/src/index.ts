@@ -43,7 +43,11 @@ app.use(express.static(path.join(__dirname, '../public')));
 
 const prisma = new PrismaClient();
 const eventStore = new EventStore(prisma);
-const redisUrl = process.env.REDIS_URL || 'memory';
+const isProduction = process.env.NODE_ENV === 'production';
+const redisUrl = process.env.REDIS_URL || (isProduction ? '' : 'memory');
+if (isProduction && (!redisUrl || redisUrl === 'memory')) {
+  throw new Error('REDIS_URL must be configured to a valid Redis URL in production');
+}
 const eventRouter = new EventRouter(eventStore, redisUrl);
 
 // ─── Agent manager ──────────────────────────────────────────
@@ -190,11 +194,38 @@ const server = app.listen(PORT, () => {
   console.log(`🔌 API endpoint: http://localhost:${PORT}/api`);
 });
 
-process.on('SIGTERM', async () => {
+const SHUTDOWN_TIMEOUT_MS = Number(process.env.SHUTDOWN_TIMEOUT_MS) || 10_000;
+
+process.on('SIGTERM', () => {
   console.log('Shutting down gracefully...');
+  const forceExitTimer = setTimeout(() => {
+    console.error(`Graceful shutdown timed out after ${SHUTDOWN_TIMEOUT_MS}ms; forcing exit.`);
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS);
+  forceExitTimer.unref();
+
   server.close(async () => {
-    await prisma.$disconnect();
-    process.exit(0);
+    try {
+      let drainTimer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        eventRouter.close(),
+        new Promise<never>((_, reject) => {
+          drainTimer = setTimeout(
+            () => reject(new Error(`EventRouter close timed out after ${SHUTDOWN_TIMEOUT_MS}ms`)),
+            SHUTDOWN_TIMEOUT_MS,
+          );
+          drainTimer.unref();
+        }),
+      ]).finally(() => {
+        if (drainTimer) clearTimeout(drainTimer);
+      });
+    } catch (err) {
+      console.error('Error while draining EventRouter during shutdown:', err);
+    } finally {
+      await prisma.$disconnect();
+      clearTimeout(forceExitTimer);
+      process.exit(0);
+    }
   });
 });
 
