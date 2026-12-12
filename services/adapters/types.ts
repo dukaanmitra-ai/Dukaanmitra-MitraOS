@@ -5,7 +5,16 @@
  * Firestore collection paths or raw database field names.
  */
 
-export type MvpRole = "owner" | "staff" | "franchise_admin" | "super_admin";
+import type { MrrBreakdownByPlan } from "../../shared/mrrContract";
+
+export type CanonicalRole =
+  | "super_admin"
+  | "sales_rep"
+  | "delivery_lead"
+  | "finance"
+  | "client";
+
+export type MvpRole = CanonicalRole;
 
 export type LegacyUiRole = "merchant" | "superadmin";
 
@@ -255,12 +264,41 @@ export interface GlobalAdminMetrics {
   id: string;
   version: number;
   mrr: number;
+  arr?: number;
+  arpu?: number;
   activeSubscriptions: number;
   activeTrials: number;
   churnedShops: number;
   totalShops: number;
   trialToPaidConversionRate: number;
+  newMrr?: number;
+  expansionMrr?: number;
+  contractionMrr?: number;
+  churnedMrr?: number;
+  netNewMrr?: number;
+  mrrByPlan?: MrrBreakdownByPlan;
+  period?: string;
   updatedAtMs: number | null;
+  lastPeriodKey?: string;
+  lastVarianceAmount?: number;
+  lastVariancePct?: number;
+}
+
+export interface MrrSnapshot {
+  id: string;
+  periodKey: string;
+  mrr: number;
+  previousMrr: number;
+  forecastedMrr: number;
+  varianceAmount: number;
+  variancePct: number;
+  nextPeriodForecastMrr: number;
+  activeSubscriptions: number;
+  activeTrials: number;
+  churnedShops: number;
+  totalShops: number;
+  trialToPaidConversionRate: number;
+  capturedAtMs: number | null;
 }
 
 export interface AdminShopSummary {

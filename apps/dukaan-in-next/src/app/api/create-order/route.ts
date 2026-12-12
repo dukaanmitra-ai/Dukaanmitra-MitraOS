@@ -52,7 +52,7 @@ export async function POST(request: Request) {
     const { shopId, plan } = validation.data;
 
     // Enforce verified shop ownership
-    if (authCtx.role !== 'super_admin' && (authCtx.role !== 'owner' || authCtx.shopId !== shopId)) {
+    if (authCtx.role !== 'super_admin' && (authCtx.role !== 'client' || authCtx.shopId !== shopId)) {
       return NextResponse.json({ message: 'Forbidden' }, { status: 403 });
     }
 

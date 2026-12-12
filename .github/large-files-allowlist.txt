@@ -2,6 +2,7 @@
 # Add one repo-relative path per line for intentional runtime assets (e.g., ML models, hero media).
 apps/dukaan-in-next/public/images/hero.png
 apps/mitra-os-web/public/models/hand_landmarker.task
+package-lock.json
 public/models/hand_landmarker.task
 src/assets/images/kirana_store_demo_hero_1795748117036.jpg
 src/assets/images/merchant_indore_portrait_1795748119580.jpg

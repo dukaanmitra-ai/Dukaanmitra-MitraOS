@@ -28,6 +28,13 @@ import {
   Copy,
   Check
 } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+  DialogClose,
+} from "./ui/Dialog";
 import { Card } from "./ui/Card";
 import { Button } from "./ui/Button";
 
@@ -708,6 +715,7 @@ export const AiEngineeringEcosystem: React.FC = () => {
 
                 <div className="flex items-center gap-3">
                   <button
+                    type="button"
                     onClick={() => setShowQrModal(true)}
                     className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase tracking-wider rounded-xl flex items-center gap-2 transition-all shadow-lg shadow-emerald-600/30"
                   >
@@ -736,88 +744,97 @@ export const AiEngineeringEcosystem: React.FC = () => {
         )}
 
         {/* QR Code Modal for OpenWA WhatsApp Web */}
-        {showQrModal && (
-          <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-slate-900 border border-emerald-500/40 rounded-2xl max-w-md w-full p-6 space-y-6 shadow-2xl relative animate-fadeIn">
+        <Dialog open={showQrModal} onOpenChange={setShowQrModal}>
+          <DialogContent
+            overlayClassName="z-50 bg-slate-950/80 backdrop-blur-sm"
+            className="z-50 bg-slate-900 border border-emerald-500/40 rounded-2xl max-w-md p-6 space-y-6 shadow-2xl animate-fadeIn"
+          >
+            <DialogClose asChild>
               <button
-                onClick={() => setShowQrModal(false)}
+                type="button"
+                aria-label="Close QR code modal"
                 className="absolute top-4 right-4 text-slate-400 hover:text-white text-lg font-bold"
               >
-                ✕
+                <span aria-hidden="true">✕</span>
               </button>
+            </DialogClose>
 
-              <div className="text-center space-y-1">
-                <div className="w-12 h-12 rounded-2xl bg-emerald-600/20 border border-emerald-500/40 text-emerald-400 flex items-center justify-center mx-auto mb-2">
-                  <QrCode className="w-6 h-6" />
-                </div>
+            <div className="text-center space-y-1">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-600/20 border border-emerald-500/40 text-emerald-400 flex items-center justify-center mx-auto mb-2">
+                <QrCode className="w-6 h-6" />
+              </div>
+              <DialogTitle asChild>
                 <h3 className="text-lg font-black text-white uppercase tracking-tight">
                   Connect WhatsApp Web (OpenWA :2785)
                 </h3>
+              </DialogTitle>
+              <DialogDescription asChild>
                 <p className="text-xs text-slate-400">
                   Pair your store's WhatsApp number to enable automatic customer offers & voice confirmations.
                 </p>
-              </div>
-
-              {/* Realistic SVG QR Code Display */}
-              <div className="bg-white p-6 rounded-2xl flex flex-col items-center justify-center space-y-3 shadow-inner">
-                <svg viewBox="0 0 200 200" className="w-48 h-48">
-                  {/* Outer Frame */}
-                  <rect width="200" height="200" fill="white" />
-                  {/* Top-Left Finder */}
-                  <rect x="20" y="20" width="50" height="50" fill="black" />
-                  <rect x="28" y="28" width="34" height="34" fill="white" />
-                  <rect x="36" y="36" width="18" height="18" fill="black" />
-                  {/* Top-Right Finder */}
-                  <rect x="130" y="20" width="50" height="50" fill="black" />
-                  <rect x="138" y="28" width="34" height="34" fill="white" />
-                  <rect x="146" y="36" width="18" height="18" fill="black" />
-                  {/* Bottom-Left Finder */}
-                  <rect x="20" y="130" width="50" height="50" fill="black" />
-                  <rect x="28" y="138" width="34" height="34" fill="white" />
-                  <rect x="36" y="146" width="18" height="18" fill="black" />
-                  {/* Simulated Data Blocks */}
-                  <rect x="80" y="25" width="10" height="20" fill="black" />
-                  <rect x="95" y="35" width="20" height="10" fill="black" />
-                  <rect x="85" y="60" width="30" height="15" fill="black" />
-                  <rect x="25" y="85" width="20" height="10" fill="black" />
-                  <rect x="55" y="85" width="15" height="20" fill="black" />
-                  <rect x="80" y="90" width="40" height="20" fill="#059669" />
-                  <rect x="135" y="85" width="25" height="15" fill="black" />
-                  <rect x="165" y="105" width="15" height="25" fill="black" />
-                  <rect x="85" y="125" width="20" height="20" fill="black" />
-                  <rect x="115" y="130" width="15" height="30" fill="black" />
-                  <rect x="140" y="145" width="35" height="20" fill="black" />
-                  <rect x="95" y="165" width="25" height="15" fill="black" />
-                </svg>
-                <div className="text-[11px] font-bold text-slate-800 text-center">
-                  OpenWA Gateway Session: <span className="font-mono text-emerald-600">dm-session-2785</span>
-                </div>
-              </div>
-
-              {/* Instructions */}
-              <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2 text-xs text-slate-300">
-                <div className="font-bold text-white text-[11px] uppercase tracking-wider">
-                  Kaise connect karein:
-                </div>
-                <ol className="list-decimal list-inside space-y-1 text-[11px] text-slate-400">
-                  <li>Apne phone me WhatsApp open karein</li>
-                  <li>Settings / 3-dots me jayein aur <strong className="text-white">Linked Devices</strong> chunein</li>
-                  <li><strong className="text-white">Link a Device</strong> par tap karein aur upar ka QR code scan karein</li>
-                </ol>
-              </div>
-
-              <button
-                onClick={() => {
-                  setOpenwaStatus("connected");
-                  setShowQrModal(false);
-                }}
-                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase tracking-wider transition-all"
-              >
-                Confirm Device Paired
-              </button>
+              </DialogDescription>
             </div>
-          </div>
-        )}
+
+            {/* Realistic SVG QR Code Display */}
+            <div className="bg-white p-6 rounded-2xl flex flex-col items-center justify-center space-y-3 shadow-inner">
+              <svg viewBox="0 0 200 200" className="w-48 h-48">
+                {/* Outer Frame */}
+                <rect width="200" height="200" fill="white" />
+                {/* Top-Left Finder */}
+                <rect x="20" y="20" width="50" height="50" fill="black" />
+                <rect x="28" y="28" width="34" height="34" fill="white" />
+                <rect x="36" y="36" width="18" height="18" fill="black" />
+                {/* Top-Right Finder */}
+                <rect x="130" y="20" width="50" height="50" fill="black" />
+                <rect x="138" y="28" width="34" height="34" fill="white" />
+                <rect x="146" y="36" width="18" height="18" fill="black" />
+                {/* Bottom-Left Finder */}
+                <rect x="20" y="130" width="50" height="50" fill="black" />
+                <rect x="28" y="138" width="34" height="34" fill="white" />
+                <rect x="36" y="146" width="18" height="18" fill="black" />
+                {/* Simulated Data Blocks */}
+                <rect x="80" y="25" width="10" height="20" fill="black" />
+                <rect x="95" y="35" width="20" height="10" fill="black" />
+                <rect x="85" y="60" width="30" height="15" fill="black" />
+                <rect x="25" y="85" width="20" height="10" fill="black" />
+                <rect x="55" y="85" width="15" height="20" fill="black" />
+                <rect x="80" y="90" width="40" height="20" fill="#059669" />
+                <rect x="135" y="85" width="25" height="15" fill="black" />
+                <rect x="165" y="105" width="15" height="25" fill="black" />
+                <rect x="85" y="125" width="20" height="20" fill="black" />
+                <rect x="115" y="130" width="15" height="30" fill="black" />
+                <rect x="140" y="145" width="35" height="20" fill="black" />
+                <rect x="95" y="165" width="25" height="15" fill="black" />
+              </svg>
+              <div className="text-[11px] font-bold text-slate-800 text-center">
+                OpenWA Gateway Session: <span className="font-mono text-emerald-600">dm-session-2785</span>
+              </div>
+            </div>
+
+            {/* Instructions */}
+            <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2 text-xs text-slate-300">
+              <div className="font-bold text-white text-[11px] uppercase tracking-wider">
+                Kaise connect karein:
+              </div>
+              <ol className="list-decimal list-inside space-y-1 text-[11px] text-slate-400">
+                <li>Apne phone me WhatsApp open karein</li>
+                <li>Settings / 3-dots me jayein aur <strong className="text-white">Linked Devices</strong> chunein</li>
+                <li><strong className="text-white">Link a Device</strong> par tap karein aur upar ka QR code scan karein</li>
+              </ol>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setOpenwaStatus("connected");
+                setShowQrModal(false);
+              }}
+              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase tracking-wider transition-all"
+            >
+              Confirm Device Paired
+            </button>
+          </DialogContent>
+        </Dialog>
 
         {/* ================================================================= */}
         {/* PHASE 1: THE CORE BRAIN (BACKEND POC) */}

@@ -28,7 +28,25 @@ import {
   type ShopOnboardingService,
 } from "./types";
 
-const ADMIN_ROLES = new Set<MvpRole>(["super_admin", "franchise_admin"]);
+import {
+  INVOICE_READ_ROLES,
+  MRR_READ_ROLES,
+  MRR_WRITE_ROLES,
+} from "../../shared/mrrContract";
+
+const ADMIN_ROLES = new Set<MvpRole>(["super_admin"]);
+
+export function canReadMrr(session: AuthSession | null | undefined): boolean {
+  return Boolean(session && session.status === "active" && MRR_READ_ROLES.has(session.role));
+}
+
+export function canMutateMrr(session: AuthSession | null | undefined): boolean {
+  return Boolean(session && session.status === "active" && MRR_WRITE_ROLES.has(session.role));
+}
+
+export function canAccessInvoices(session: AuthSession | null | undefined): boolean {
+  return Boolean(session && session.status === "active" && INVOICE_READ_ROLES.has(session.role));
+}
 
 /**
  * Pure session evaluator — validates role, account status, and sessionRevokedAt
@@ -83,7 +101,7 @@ export function evaluateUserSession(params: {
 
   const canAccessAdmin = ADMIN_ROLES.has(profile.role);
   const canManageShop =
-    profile.role === "owner" || profile.role === "super_admin";
+    profile.role === "client" || profile.role === "super_admin";
 
   return {
     uid: profile.uid,
@@ -143,14 +161,13 @@ export function assertShopAccess(
     return session;
   }
 
-  if (session.role === "franchise_admin") {
+  if (session.role === "sales_rep" || session.role === "delivery_lead") {
     if (options.requireOwner) {
       throw new AdapterError(
         "FORBIDDEN",
-        "Only the shop owner or super admin can modify shop configuration.",
+        "Only the shop client owner or super admin can modify shop configuration.",
       );
     }
-    return session;
   }
 
   if (!session.shopId || session.shopId !== cleanTarget) {
@@ -161,10 +178,10 @@ export function assertShopAccess(
     );
   }
 
-  if (options.requireOwner && session.role !== "owner") {
+  if (options.requireOwner && session.role !== "client") {
     throw new AdapterError(
       "FORBIDDEN",
-      "Only the shop owner can perform this action.",
+      "Only the shop client owner can perform this action.",
       { details: { role: session.role } },
     );
   }
@@ -173,12 +190,12 @@ export function assertShopAccess(
 }
 
 /**
- * Enforces global platform admin authorization (`super_admin` or `franchise_admin`).
+ * Enforces global platform admin authorization (`super_admin` or `finance`).
  * Ordinary shop `owner` or `staff` accounts are rejected with FORBIDDEN.
  */
 export function assertAdminAccess(
   session: AuthSession | null | undefined,
-  options: { superAdminOnly?: boolean } = {},
+  options: { superAdminOnly?: boolean; allowFinance?: boolean; requireMrrWrite?: boolean } = {},
 ): AuthSession {
   if (!session) {
     throw new AdapterError(
@@ -202,7 +219,16 @@ export function assertAdminAccess(
     );
   }
 
-  if (!ADMIN_ROLES.has(session.role)) {
+  if (options.requireMrrWrite && !MRR_WRITE_ROLES.has(session.role)) {
+    throw new AdapterError(
+      "FORBIDDEN",
+      "Finance or Super Admin privileges are required to mutate MRR or billing state.",
+      { details: { role: session.role } },
+    );
+  }
+
+  const isAuthorizedFinance = options.allowFinance && session.role === "finance";
+  if (!ADMIN_ROLES.has(session.role) && !isAuthorizedFinance) {
     throw new AdapterError(
       "FORBIDDEN",
       "Platform administrator privileges are required to view global metrics.",

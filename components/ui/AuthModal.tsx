@@ -23,6 +23,14 @@ import {
 } from "lucide-react";
 import { Button } from "./Button";
 import { Input } from "./Input";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+  DialogClose,
+} from "./Dialog";
+import { StatusBanner } from "./StatusBanner";
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -40,8 +48,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-
-  if (!isOpen) return null;
 
   const resetState = () => {
     setEmail("");
@@ -198,48 +204,65 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-[300] flex items-center justify-center p-4">
-      {/* Dark Overlay */}
-      <div
-        className="absolute inset-0 bg-slate-900/80 backdrop-blur-md animate-in fade-in duration-200"
-        onClick={handleClose}
-      />
-
-      {/* Modal Dialog Card */}
-      <div className="relative w-full max-w-lg bg-white rounded-[2.5rem] border-4 border-slate-900 shadow-[16px_16px_0px_0px_rgba(15,23,42,1)] overflow-hidden z-10 animate-in zoom-in-95 duration-200">
-        {/* Header Header */}
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) handleClose();
+      }}
+    >
+      <DialogContent
+        overlayClassName="z-[300] bg-slate-900/80 backdrop-blur-md"
+        className="z-[300] max-w-lg bg-white rounded-[2.5rem] border-4 border-slate-900 shadow-[16px_16px_0px_0px_rgba(15,23,42,1)] overflow-hidden"
+      >
+        {/* Header */}
         <div className="px-8 pt-8 pb-4 flex justify-between items-center border-b border-slate-100">
           <div>
             <span className="text-[9px] font-black uppercase tracking-[0.25em] text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full italic">
               Terminal authentication v2.0
             </span>
-            <h3 className="text-2xl font-black text-slate-900 italic uppercase mt-2 tracking-tight">
-              {mode === "login" && "Merchant Portal Sign In"}
-              {mode === "signup" && "Create Partner Account"}
-              {mode === "forgot" && "Recover Credentials"}
-              {mode === "instructions" && "Configuration Guide"}
-            </h3>
+            <DialogTitle asChild>
+              <h3 className="text-2xl font-black text-slate-900 italic uppercase mt-2 tracking-tight">
+                {mode === "login" && "Merchant Portal Sign In"}
+                {mode === "signup" && "Create Partner Account"}
+                {mode === "forgot" && "Recover Credentials"}
+                {mode === "instructions" && "Configuration Guide"}
+              </h3>
+            </DialogTitle>
+            <DialogDescription className="sr-only">
+              Sign in, create a partner account, or recover your DukaanMitra
+              credentials.
+            </DialogDescription>
           </div>
-          <button
-            onClick={handleClose}
-            className="p-3 bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 rounded-xl transition-all"
-          >
-            <X size={18} />
-          </button>
+          <DialogClose asChild>
+            <button
+              type="button"
+              aria-label="Close authentication modal"
+              className="p-3 bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 rounded-xl transition-all"
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          </DialogClose>
         </div>
 
         {/* Scrollable Container */}
-        <div className="max-h-[75vh] overflow-y-auto p-8 space-y-6">
-          {!firebaseConfigStatus.isConfigured && (
-            <div className="flex gap-3 bg-amber-50 border-2 border-amber-200 p-4 rounded-2xl text-amber-800 text-xs font-bold leading-relaxed">
-              <AlertCircle size={20} className="shrink-0 text-amber-600" />
+        <div className="max-h-[75vh] overflow-y-auto p-8">
+          <StatusBanner
+            variant="warning"
+            className="mb-6"
+            icon={<AlertCircle size={20} className="shrink-0 text-amber-600" aria-hidden="true" />}
+          >
+            {!firebaseConfigStatus.isConfigured && (
               <p>{firebaseConfigStatus.error}</p>
-            </div>
-          )}
+            )}
+          </StatusBanner>
+
           {/* Messages Alerts */}
-          {error && (
-            <div className="flex gap-3 bg-rose-50 border-2 border-rose-200 p-4 rounded-2xl text-rose-700 text-xs font-bold leading-relaxed">
-              <AlertCircle size={20} className="shrink-0 text-rose-500" />
+          <StatusBanner
+            variant="error"
+            className="mb-6"
+            icon={<AlertCircle size={20} className="shrink-0 text-rose-500" aria-hidden="true" />}
+          >
+            {error && (
               <div>
                 <p>{error}</p>
                 {error.includes("authorized") && (
@@ -251,15 +274,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
                   </button>
                 )}
               </div>
-            </div>
-          )}
+            )}
+          </StatusBanner>
 
-          {successMessage && (
-            <div className="flex gap-3 bg-emerald-50 border-2 border-emerald-200 p-4 rounded-2xl text-emerald-700 text-xs font-bold items-center">
-              <CheckCircle size={20} className="shrink-0 text-emerald-500" />
-              <p>{successMessage}</p>
-            </div>
-          )}
+          <StatusBanner
+            variant="success"
+            className="mb-6"
+            icon={<CheckCircle size={20} className="shrink-0 text-emerald-500" aria-hidden="true" />}
+          >
+            {successMessage && <p>{successMessage}</p>}
+          </StatusBanner>
 
           {/* Core Sign in Forms */}
           {mode !== "instructions" && (
@@ -538,7 +562,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose }) => {
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 };

@@ -1,6 +1,6 @@
 # Multi-stage production container for DukaanMitra-OS
 # Stage 1: Build TypeScript Core Engine
-FROM node:20-alpine AS core-builder
+FROM node:22-bookworm-slim AS core-builder
 WORKDIR /app
 COPY apps/core-engine/package*.json ./apps/core-engine/
 COPY apps/core-engine/prisma ./apps/core-engine/prisma
@@ -14,9 +14,11 @@ WORKDIR /app
 
 # Install Node.js, SQLite3 and required build tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
     curl \
+    gnupg \
     sqlite3 \
-    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
 
@@ -29,6 +31,7 @@ COPY --from=core-builder /app/apps/core-engine/dist ./apps/core-engine/dist
 COPY --from=core-builder /app/apps/core-engine/node_modules ./apps/core-engine/node_modules
 COPY apps/core-engine/package.json ./apps/core-engine/
 COPY apps/ai-services ./apps/ai-services
+COPY packages/rbac-policy ./packages/rbac-policy
 COPY scripts ./scripts
 COPY package.json ./
 

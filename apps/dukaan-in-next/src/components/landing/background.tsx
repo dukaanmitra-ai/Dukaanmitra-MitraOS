@@ -2,9 +2,11 @@
 'use client';
 
 import React from 'react';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 
 export function Background() {
+  const prefersReducedMotion = Boolean(useReducedMotion());
+
   return (
     <div className="fixed inset-0 -z-10 bg-background overflow-hidden transition-colors duration-700">
       {/* Precision Grid Overlay */}
@@ -12,20 +14,36 @@ export function Background() {
       
       {/* Subtle Depth Blobs */}
       <motion.div 
-        animate={{ 
-          scale: [1, 1.1, 1],
-          opacity: [0.3, 0.5, 0.3]
-        }}
-        transition={{ duration: 10, repeat: Infinity, ease: "easeInOut" }}
+        animate={
+          prefersReducedMotion
+            ? { scale: 1, opacity: 0.3 }
+            : {
+                scale: [1, 1.1, 1],
+                opacity: [0.3, 0.5, 0.3]
+              }
+        }
+        transition={
+          prefersReducedMotion
+            ? { duration: 0 }
+            : { duration: 10, repeat: Infinity, ease: "easeInOut" }
+        }
         className="absolute top-[-10%] left-[-10%] w-[60%] h-[60%] bg-secondary/10 blur-[150px] rounded-full"
       />
       
       <motion.div 
-        animate={{ 
-          scale: [1, 1.2, 1],
-          opacity: [0.2, 0.4, 0.2]
-        }}
-        transition={{ duration: 15, repeat: Infinity, ease: "easeInOut", delay: 2 }}
+        animate={
+          prefersReducedMotion
+            ? { scale: 1, opacity: 0.2 }
+            : {
+                scale: [1, 1.2, 1],
+                opacity: [0.2, 0.4, 0.2]
+              }
+        }
+        transition={
+          prefersReducedMotion
+            ? { duration: 0 }
+            : { duration: 15, repeat: Infinity, ease: "easeInOut", delay: 2 }
+        }
         className="absolute bottom-[-10%] right-[-10%] w-[70%] h-[70%] bg-mercantile-ink/5 dark:bg-white/5 blur-[150px] rounded-full"
       />
 

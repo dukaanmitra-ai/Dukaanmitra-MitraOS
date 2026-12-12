@@ -121,7 +121,7 @@ export const WhatsAppSimulation: React.FC<{ storeId: string }> = ({
               Munim AI
             </h3>
             <div className="flex items-center gap-2">
-              <span className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse shadow-[0_0_8px_rgba(16,185,129,0.5)]"></span>
+              <span className="w-2 h-2 bg-emerald-500 rounded-full shadow-[0_0_8px_rgba(16,185,129,0.5)]" aria-hidden="true"></span>
               <span className="text-[10px] font-black uppercase tracking-widest opacity-70 italic">
                 Online & Thinking
               </span>
@@ -156,7 +156,7 @@ export const WhatsAppSimulation: React.FC<{ storeId: string }> = ({
             {msg.triage && (
               <div className="mt-4 pt-3 border-t border-slate-200/50 flex items-center gap-2">
                 <div className="p-1 px-2 bg-indigo-600 text-white rounded text-[8px] font-black uppercase tracking-widest flex items-center gap-1 shadow-sm italic">
-                  <Sparkles size={8} className="animate-pulse" />
+                  <Sparkles size={8} aria-hidden="true" />
                   {msg.triage.intent} AGENT
                 </div>
                 <span className="text-[9px] font-bold text-slate-400 italic truncate max-w-[150px] opacity-70">
@@ -195,14 +195,18 @@ export const WhatsAppSimulation: React.FC<{ storeId: string }> = ({
           </div>
         ))}
         {isTyping && (
-          <div className="bg-white border-2 border-slate-100 p-4 px-6 rounded-[2rem] rounded-tl-none shadow-sm w-max flex items-center gap-3 animate-pulse">
+          <div
+            role="status"
+            aria-live="polite"
+            className="bg-white border-2 border-slate-100 p-4 px-6 rounded-[2rem] rounded-tl-none shadow-sm w-max flex items-center gap-3"
+          >
             <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 italic">
               Munim is writing
             </span>
-            <div className="flex gap-1">
-              <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce" />
-              <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce [animation-delay:0.2s]" />
-              <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full animate-bounce [animation-delay:0.4s]" />
+            <div className="flex gap-1" aria-hidden="true">
+              <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full motion-safe:animate-bounce motion-reduce:animate-none" />
+              <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full motion-safe:animate-bounce motion-reduce:animate-none [animation-delay:0.2s]" />
+              <div className="w-1.5 h-1.5 bg-indigo-600 rounded-full motion-safe:animate-bounce motion-reduce:animate-none [animation-delay:0.4s]" />
             </div>
           </div>
         )}

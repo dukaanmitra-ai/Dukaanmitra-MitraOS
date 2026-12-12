@@ -22,11 +22,19 @@ import {
   Cell,
 } from "recharts";
 import { cn } from "../lib/utils";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+  DialogClose,
+} from "./ui/Dialog";
 import { subscribeShop } from "../services/adapters/shopAdapter";
 import { subscribeCustomers } from "../services/adapters/customerAdapter";
 import { subscribeLedger } from "../services/adapters/ledgerAdapter";
 import { subscribeInsights } from "../services/adapters/insightsAdapter";
 import { aiProxyClient } from "../services/adapters/aiProxyClient";
+import { submitCanonicalApproval } from "../services/coreEngineClient";
 import {
   getReadOnlyDemoSnapshot,
   isDemoShopId,
@@ -263,10 +271,37 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
       return;
     }
 
-    setStatusMessage(
-      "Live WhatsApp campaign dispatch requires verified WhatsApp Cloud API gateway integration (Phase 5).",
-    );
-    setSelectedAlert(null);
+    if (!selectedAlert) return;
+    setIsBlasting(true);
+    setBlastProgress(30);
+    try {
+      const response = await submitCanonicalApproval(storeId, {
+        actionType: "BLAST_CAMPAIGN",
+        targetId: selectedAlert.title,
+        title: selectedAlert.title,
+        description: selectedAlert.desc,
+        outcome: "EXECUTED",
+        payload: {
+          recipientCount: selectedAlert.count,
+          nudgeMessage: alertNudge,
+        },
+      });
+      setBlastProgress(100);
+      const currentAlertTitle = selectedAlert.title;
+      setTriggeredAlerts((prev) => new Set(prev).add(currentAlertTitle));
+      setStatusMessage(
+        `Approval recorded in core-engine (${response.approval?.id ?? "persisted"}) by ${response.approval?.reviewerRole ?? "reviewer"} at ${response.approval?.reviewedAt ?? new Date().toISOString()}.`,
+      );
+      setSelectedAlert(null);
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Approval rejected by core-engine. Verified finance or super_admin role required.";
+      setStatusMessage(message);
+    } finally {
+      setIsBlasting(false);
+    }
   };
 
   const handleGenerateMarketing = async () => {
@@ -630,7 +665,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
                           className={cn(
                             "w-3 h-3 rounded-full",
                             res.status.includes("Low")
-                              ? "bg-orange-500 animate-pulse"
+                              ? "bg-orange-500 ring-2 ring-orange-500/30"
                               : res.status.includes("Out")
                                 ? "bg-rose-500"
                                 : "bg-emerald-500",
@@ -661,7 +696,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
                   ))
                 ) : (
                   <div className="h-full flex flex-col items-center justify-center opacity-30 gap-3 grayscale">
-                    <div className="text-6xl animate-bounce">📦</div>
+                    <div className="text-6xl" aria-hidden="true">📦</div>
                     <p className="text-xs font-black uppercase tracking-widest text-center">
                       Ready to process visual data.
                       <br />
@@ -1240,29 +1275,44 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
       )}
 
       {/* Alert Action Modal */}
-      {selectedAlert && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xl z-[150] flex items-center justify-center p-4">
-          <div className="w-full max-w-xl bg-white rounded-[3rem] overflow-hidden shadow-2xl animate-in zoom-in-95 duration-300 border border-white/10">
+      <Dialog
+        open={Boolean(selectedAlert)}
+        onOpenChange={(open) => {
+          if (!open) setSelectedAlert(null);
+        }}
+      >
+        {selectedAlert && (
+          <DialogContent
+            overlayClassName="z-[150] bg-slate-950/80 backdrop-blur-xl"
+            className="z-[150] max-w-xl bg-white rounded-[3rem] overflow-hidden shadow-2xl animate-in zoom-in-95 duration-300 border border-white/10"
+          >
             <div className="bg-slate-900 p-8 text-white flex justify-between items-start relative overflow-hidden">
               <div className="relative z-10 space-y-2">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center text-2xl shadow-lg">
                     🧠
                   </div>
-                  <h4 className="font-black text-2xl uppercase tracking-tighter italic leading-none">
-                    Munim Logic Gate
-                  </h4>
+                  <DialogTitle asChild>
+                    <h4 className="font-black text-2xl uppercase tracking-tighter italic leading-none">
+                      Munim Logic Gate
+                    </h4>
+                  </DialogTitle>
                 </div>
-                <p className="text-xs text-indigo-400 uppercase font-black tracking-[0.4em] ml-14 leading-none">
-                  Protocol: {selectedAlert.title}
-                </p>
+                <DialogDescription asChild>
+                  <p className="text-xs text-indigo-400 uppercase font-black tracking-[0.4em] ml-14 leading-none">
+                    Protocol: {selectedAlert.title}
+                  </p>
+                </DialogDescription>
               </div>
-              <button
-                onClick={() => setSelectedAlert(null)}
-                className="relative z-10 text-slate-500 hover:text-white transition-colors"
-              >
-                <span className="text-3xl font-light leading-none">✕</span>
-              </button>
+              <DialogClose asChild>
+                <button
+                  type="button"
+                  aria-label="Close alert modal"
+                  className="relative z-10 text-slate-500 hover:text-white transition-colors"
+                >
+                  <span className="text-3xl font-light leading-none" aria-hidden="true">✕</span>
+                </button>
+              </DialogClose>
               <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-600/20 rounded-full blur-[100px] translate-x-1/3 -translate-y-1/3"></div>
             </div>
 
@@ -1303,6 +1353,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
 
               <div className="grid grid-cols-2 gap-6">
                 <Button
+                  type="button"
                   onClick={() => setSelectedAlert(null)}
                   variant="outline"
                   className="py-5"
@@ -1310,6 +1361,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
                   Reject & Close
                 </Button>
                 <Button
+                  type="button"
                   onClick={handleExecuteBlast}
                   isLoading={isBlasting}
                   disabled={isAlertProcessing}
@@ -1326,9 +1378,9 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
                 </Button>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   );
 };
