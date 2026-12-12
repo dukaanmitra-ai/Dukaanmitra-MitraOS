@@ -63,7 +63,7 @@ class TestVerticalSlice(unittest.TestCase):
         self.conn.commit()
         self.conn.close()
 
-    def _mcp_ctx(self, role: str = "owner", tenant_id: str = None, human_approved: bool = False) -> VerifiedMcpContext:
+    def _mcp_ctx(self, role: str = "client", tenant_id: str = None, human_approved: bool = False) -> VerifiedMcpContext:
         return VerifiedMcpContext(
             uid="test_actor_1",
             role=role,
@@ -163,42 +163,42 @@ class TestVerticalSlice(unittest.TestCase):
         self.assertEqual(item["recommended_reorder_qty"], 22)
 
     def test_maker_checker_purchase_order_approval(self):
-        """Draft PO cannot be approved by staff; requires owner/manager role with human approval."""
+        """Draft PO cannot be approved by client/sales_rep; requires finance or super_admin with human approval."""
         draft = execute_mcp_tool(
             "create_purchase_order_draft",
             {
                 "supplier_name": "Tata Consumer Products",
                 "items": [{"product_id": self.prod_a_id, "quantity": 50, "unit_cost": 18.0}],
             },
-            context=self._mcp_ctx(role="staff"),
+            context=self._mcp_ctx(role="client"),
         )
         self.assertEqual(draft["status"], "draft")
         po_id = draft["order_id"]
 
-        # Staff approval fails role policy check
+        # Client approval fails policy check (requires finance or super_admin)
         with self.assertRaises(SecurityPolicyException):
             execute_mcp_tool(
                 "approve_purchase_order",
                 {"order_id": po_id, "action": "approve"},
-                context=self._mcp_ctx(role="staff", human_approved=True),
+                context=self._mcp_ctx(role="client", human_approved=True),
             )
 
-        # Owner approval without explicit human approval returns approval_required
+        # Finance approval without explicit human approval returns approval_required
         pending = execute_mcp_tool(
             "approve_purchase_order",
             {"order_id": po_id, "action": "approve"},
-            context=self._mcp_ctx(role="owner", human_approved=False),
+            context=self._mcp_ctx(role="finance", human_approved=False),
         )
         self.assertEqual(pending["status"], "approval_required")
 
-        # Owner approval with explicit human approval succeeds
-        owner_approval = execute_mcp_tool(
+        # Finance approval with human_approved=True succeeds
+        finance_approval = execute_mcp_tool(
             "approve_purchase_order",
             {"order_id": po_id, "action": "approve"},
-            context=self._mcp_ctx(role="owner", human_approved=True),
+            context=self._mcp_ctx(role="finance", human_approved=True),
         )
-        self.assertTrue(owner_approval["success"])
-        self.assertEqual(owner_approval["status"], "approved")
+        self.assertTrue(finance_approval["success"])
+        self.assertEqual(finance_approval["status"], "approved")
 
     def test_gst_invoice_validation(self):
         """Validates GSTIN formatting and calculates intra-state vs inter-state tax breakdown."""

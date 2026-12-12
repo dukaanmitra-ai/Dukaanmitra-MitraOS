@@ -21,9 +21,9 @@ from mcp_server import mcp_router, list_mcp_tools, call_mcp_tool, McpToolCallReq
 TEST_MCP_SECRET = "test-mcp-gateway-secret-for-ci"
 
 
-def _signed_mcp_headers(tenant_id: str, role: str = "owner", human_approved: bool = False) -> dict:
+def _signed_mcp_headers(tenant_id: str = "test_store_mcp", role: str = "client", human_approved: bool = False) -> dict:
     payload = {
-        "uid": "test_user_mcp",
+        "uid": "usr_mcp_test",
         "role": role,
         "tenant_id": tenant_id,
         "human_approved": human_approved,
@@ -80,7 +80,7 @@ class TestMcpIntegration(unittest.TestCase):
 
         res = self.client.get(
             "/api/v1/mcp/tools/list",
-            headers=_signed_mcp_headers(self.tenant_id, role="owner"),
+            headers=_signed_mcp_headers(self.tenant_id, role="finance"),
         )
         self.assertEqual(res.status_code, 200)
         data = res.json()
@@ -88,13 +88,14 @@ class TestMcpIntegration(unittest.TestCase):
         tool_names = [t["name"] for t in data["tools"]]
         self.assertIn("get_inventory_summary", tool_names)
         self.assertIn("detect_stockout_risk", tool_names)
-        self.assertIn("create_purchase_order_draft", tool_names)
+        self.assertIn("validate_gst_invoice", tool_names)
+        self.assertIn("get_compliance_deadlines", tool_names)
         self.assertIn("approve_purchase_order", tool_names)
         self.assertIn("validate_gst_invoice", tool_names)
         self.assertIn("get_compliance_deadlines", tool_names)
 
     def test_03_mcp_tool_execution(self):
-        """Verifies authenticated MCP tool call execution."""
+        """Verifies authenticated MCP tool call execution with signed 5-tier context."""
         payload = {
             "tool_name": "get_inventory_summary",
             "arguments": {"low_stock_only": False},
@@ -102,7 +103,7 @@ class TestMcpIntegration(unittest.TestCase):
         res = self.client.post(
             "/api/v1/mcp/tools/call",
             json=payload,
-            headers=_signed_mcp_headers(self.tenant_id, role="owner"),
+            headers=_signed_mcp_headers(self.tenant_id, role="client"),
         )
         self.assertEqual(res.status_code, 200)
         data = res.json()

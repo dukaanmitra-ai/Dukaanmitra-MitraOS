@@ -36,9 +36,10 @@ const formatDate = (date: any) => {
 const renderRoleBadge = (role: UserProfile['role']) => {
     switch(role) {
         case 'super_admin': return <Badge className="bg-primary text-primary-foreground hover:bg-primary/80"><Shield className="mr-1 h-3 w-3" />Super Admin</Badge>;
-        case 'franchise_admin': return <Badge variant="secondary"><Crown className="mr-1 h-3 w-3" />Franchise Admin</Badge>;
-        case 'owner': return <Badge variant="outline"><Briefcase className="mr-1 h-3 w-3" />Owner</Badge>;
-        case 'staff': return <Badge variant="outline"><UserCheck className="mr-1 h-3 w-3" />Staff</Badge>;
+        case 'finance': return <Badge variant="secondary"><Crown className="mr-1 h-3 w-3" />Finance</Badge>;
+        case 'sales_rep': return <Badge variant="secondary"><Briefcase className="mr-1 h-3 w-3" />Sales Rep</Badge>;
+        case 'delivery_lead': return <Badge variant="outline"><UserCheck className="mr-1 h-3 w-3" />Delivery Lead</Badge>;
+        case 'client': return <Badge variant="outline"><UserCheck className="mr-1 h-3 w-3" />Client</Badge>;
         default: return <Badge variant="outline">{role}</Badge>;
     }
 }
@@ -136,9 +137,10 @@ export default function UsersTable() {
                                         <DropdownMenuLabel>User: {user.email}</DropdownMenuLabel>
                                         <DropdownMenuSeparator />
                                         <DropdownMenuLabel>Change Role</DropdownMenuLabel>
-                                        {user.role === 'owner' && <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'staff')} disabled={isPending}><UserX className="mr-2 h-4 w-4" /> Demote to Staff</DropdownMenuItem>}
-                                        {user.role === 'staff' && <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'owner')} disabled={isPending}><Briefcase className="mr-2 h-4 w-4" /> Promote to Owner</DropdownMenuItem>}
-                                        {user.role === 'owner' && <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'franchise_admin')} disabled={isPending}><Crown className="mr-2 h-4 w-4" /> Promote to Franchise Admin</DropdownMenuItem>}
+                                        {user.role !== 'client' && <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'client')} disabled={isPending}><UserX className="mr-2 h-4 w-4" /> Set as Client</DropdownMenuItem>}
+                                        {user.role !== 'sales_rep' && <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'sales_rep')} disabled={isPending}><Briefcase className="mr-2 h-4 w-4" /> Set as Sales Rep</DropdownMenuItem>}
+                                        {user.role !== 'delivery_lead' && <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'delivery_lead')} disabled={isPending}><UserCheck className="mr-2 h-4 w-4" /> Set as Delivery Lead</DropdownMenuItem>}
+                                        {user.role !== 'finance' && <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'finance')} disabled={isPending}><Crown className="mr-2 h-4 w-4" /> Promote to Finance</DropdownMenuItem>}
                                         <DropdownMenuSeparator />
                                         <DropdownMenuLabel>Change Status</DropdownMenuLabel>
                                         {user.status === 'active' ? (
@@ -219,9 +221,10 @@ export default function UsersTable() {
                                             <DropdownMenuLabel>User: {user.email}</DropdownMenuLabel>
                                             <DropdownMenuSeparator />
                                             <DropdownMenuLabel>Change Role</DropdownMenuLabel>
-                                            {user.role === 'owner' && <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'staff')} disabled={isPending}><UserX className="mr-2 h-4 w-4" /> Demote to Staff</DropdownMenuItem>}
-                                            {user.role === 'staff' && <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'owner')} disabled={isPending}><Briefcase className="mr-2 h-4 w-4" /> Promote to Owner</DropdownMenuItem>}
-                                            {user.role === 'owner' && <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'franchise_admin')} disabled={isPending}><Crown className="mr-2 h-4 w-4" /> Promote to Franchise Admin</DropdownMenuItem>}
+                                            {user.role !== 'client' && <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'client')} disabled={isPending}><UserX className="mr-2 h-4 w-4" /> Set as Client</DropdownMenuItem>}
+                                            {user.role !== 'sales_rep' && <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'sales_rep')} disabled={isPending}><Briefcase className="mr-2 h-4 w-4" /> Set as Sales Rep</DropdownMenuItem>}
+                                            {user.role !== 'delivery_lead' && <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'delivery_lead')} disabled={isPending}><UserCheck className="mr-2 h-4 w-4" /> Set as Delivery Lead</DropdownMenuItem>}
+                                            {user.role !== 'finance' && <DropdownMenuItem onClick={() => handleUpdateRole(user.uid, 'finance')} disabled={isPending}><Crown className="mr-2 h-4 w-4" /> Promote to Finance</DropdownMenuItem>}
 
                                             <DropdownMenuSeparator />
                                             <DropdownMenuLabel>Change Status</DropdownMenuLabel>
