@@ -436,6 +436,7 @@ def execute_mcp_tool(
                     "reorder_level": p["reorder_level"],
                     "shortfall": shortfall,
                     "recommended_reorder_qty": shortfall + (p["reorder_level"] * 2),
+                    "evidence": f"Current stock ({p['quantity']}) is at or below safety stock reorder level ({p['reorder_level']}).",
                 })
             return {
                 "tenant_id": tenant_id,

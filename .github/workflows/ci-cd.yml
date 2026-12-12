@@ -5,7 +5,12 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
+  merge_group:
+    types: [ checks_requested ]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test-and-verify:
@@ -16,10 +21,10 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       - name: Setup Python 3.11
@@ -27,6 +32,7 @@ jobs:
         with:
           python-version: '3.11'
           cache: 'pip'
+          cache-dependency-path: apps/ai-services/requirements.txt
 
       - name: Install Core Engine & Workspace Dependencies
         run: |

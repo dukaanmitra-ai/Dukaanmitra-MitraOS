@@ -53,6 +53,9 @@ const ROLE_PERMISSIONS: Readonly<Record<MvpRole, ReadonlySet<PlatformPermission>
     "admin:metrics",
     "admin:shops",
   ]),
+  finance: new Set<PlatformPermission>([
+    "admin:metrics",
+  ]),
   super_admin: new Set<PlatformPermission>([
     "shop:read",
     "shop:update",

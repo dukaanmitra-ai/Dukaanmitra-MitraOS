@@ -6,18 +6,28 @@ maker-checker approval decisions (including self-approval and 409 conflict),
 and SQLite write failure (500) handling.
 """
 
+import io
+import json
 import os
 import sqlite3
 import sys
+import urllib.error
+import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from fastapi.testclient import TestClient
 import app as app_module
 from sandbox import store as sandbox_store
+from sandbox.agents.dispatcher import dispatcher as action_dispatcher
+from sandbox.providers.base import ModelProviderError
+from sandbox.providers.factory import get_model
+from sandbox.providers.groq import GroqModel
+from sandbox.providers.ollama import OllamaModel
+from sandbox.providers.vertex import VertexModel
 from superintelligence import init_superintelligence_db, utc_now
 
 client = TestClient(app_module.app)
@@ -347,6 +357,330 @@ def test_sqlite_write_failure_returns_500():
         _cleanup_tenants(ctx)
 
 
+def test_get_approvals_and_audit_tenant_isolated_and_filtered():
+    ctx = _seed_tenant_users()
+    try:
+        # Unauthenticated GET requests -> 401
+        assert client.get("/v1/agents/approvals").status_code == 401
+        assert client.get("/v1/agents/audit").status_code == 401
+
+        # Tenant A creates a pending ticket
+        run_a = client.post(
+            "/v1/agents/run",
+            json={"agent": "procurement", "question": "Compare Maggi wholesale rates"},
+            headers=_auth_header(ctx["tokens"]["owner"]),
+        )
+        assert run_a.status_code == 200
+        ticket_a = run_a.json()["approval_ticket_id"]
+        run_a_id = run_a.json()["run_id"]
+
+        # Tenant B creates a pending ticket
+        run_b = client.post(
+            "/v1/agents/run",
+            json={"agent": "procurement", "question": "Compare rice supplier rates"},
+            headers=_auth_header(ctx["tokens"]["other_owner"]),
+        )
+        assert run_b.status_code == 200
+        ticket_b = run_b.json()["approval_ticket_id"]
+
+        # Tenant A lists PENDING approvals -> sees ONLY Tenant A's ticket
+        list_a = client.get(
+            "/v1/agents/approvals?status=PENDING",
+            headers=_auth_header(ctx["tokens"]["finance"]),
+        )
+        assert list_a.status_code == 200
+        data_a = list_a.json()
+        assert data_a["tenant_id"] == ctx["biz_a"]
+        ticket_ids_a = [item["ticket_id"] for item in data_a["approvals"]]
+        assert ticket_a in ticket_ids_a
+        assert ticket_b not in ticket_ids_a
+
+        # Tenant A lists audit events -> strictly tenant-scoped and filterable by run_id
+        audit_a = client.get(
+            f"/v1/agents/audit?run_id={run_a_id}",
+            headers=_auth_header(ctx["tokens"]["finance"]),
+        )
+        assert audit_a.status_code == 200
+        audit_data = audit_a.json()
+        assert audit_data["tenant_id"] == ctx["biz_a"]
+        assert audit_data["count"] >= 1
+        assert all(ev["tenant_id"] == ctx["biz_a"] for ev in audit_data["events"])
+        assert all(ev["run_id"] == run_a_id for ev in audit_data["events"])
+    finally:
+        _cleanup_tenants(ctx)
+
+
+def test_approval_dispatches_once_and_idempotency_409():
+    ctx = _seed_tenant_users()
+    try:
+        run_res = client.post(
+            "/v1/agents/run",
+            json={"agent": "procurement", "question": "Compare Maggi wholesale rates from two vendors"},
+            headers=_auth_header(ctx["tokens"]["owner"]),
+        )
+        assert run_res.status_code == 200
+        ticket_id = run_res.json()["approval_ticket_id"]
+        run_id = run_res.json()["run_id"]
+
+        orig_handler = action_dispatcher._tool_handlers["draft_purchase_order"]
+        call_count = {"n": 0}
+
+        def spy_handler(tenant_id, tid, payload):
+            call_count["n"] += 1
+            return orig_handler(tenant_id, tid, payload)
+
+        with patch.dict(action_dispatcher._tool_handlers, {"draft_purchase_order": spy_handler}):
+            # First approval dispatches once and persists DISPATCHED
+            res1 = client.post(
+                f"/v1/agents/approvals/{ticket_id}/decision",
+                json={"decision": "APPROVED", "notes": "Approved for dispatch"},
+                headers=_auth_header(ctx["tokens"]["finance"]),
+            )
+            assert res1.status_code == 200
+            d1 = res1.json()
+            assert d1["status"] == "APPROVED"
+            assert d1["dispatch_status"] == "DISPATCHED"
+            assert d1["dispatch_result"]["tool"] == "draft_purchase_order"
+            assert d1["dispatch_result"]["output"]["po_reference"] == f"PO-{ticket_id}"
+            assert call_count["n"] == 1
+
+            # Verify SQLite persisted DISPATCHED + dispatch audit event
+            conn = sandbox_store.get_connection()
+            row = conn.execute("SELECT * FROM sandbox_approvals WHERE id = ?", (ticket_id,)).fetchone()
+            dispatch_audit = conn.execute(
+                "SELECT * FROM sandbox_audit_events WHERE run_id = ? AND event_type = 'sandbox.action.dispatch'",
+                (run_id,),
+            ).fetchone()
+            conn.close()
+            assert row["dispatch_status"] == "DISPATCHED"
+            assert row["dispatched_at"] is not None
+            assert dispatch_audit is not None
+            assert dispatch_audit["status"] == "SUCCESS"
+
+            # Re-submitting APPROVED returns HTTP 409 and performs NO second dispatch
+            res2 = client.post(
+                f"/v1/agents/approvals/{ticket_id}/decision",
+                json={"decision": "APPROVED", "notes": "Retry approval"},
+                headers=_auth_header(ctx["tokens"]["finance"]),
+            )
+            assert res2.status_code == 409
+            assert call_count["n"] == 1
+    finally:
+        _cleanup_tenants(ctx)
+
+
+def test_dispatch_webhook_timeout_persists_dispatch_failed():
+    ctx = _seed_tenant_users()
+    try:
+        run_res = client.post(
+            "/v1/agents/run",
+            json={"agent": "procurement", "question": "Compare Maggi wholesale rates"},
+            headers=_auth_header(ctx["tokens"]["owner"]),
+        )
+        assert run_res.status_code == 200
+        ticket_id = run_res.json()["approval_ticket_id"]
+
+        captured_timeout = {}
+
+        def fake_urlopen(req, timeout=None):
+            captured_timeout["value"] = timeout
+            raise TimeoutError("n8n webhook timed out")
+
+        with patch.dict(
+            os.environ,
+            {"N8N_WEBHOOK_BASE_URL": "http://127.0.0.1:5678/webhook", "DISPATCH_TIMEOUT_SECONDS": "25"},
+        ), patch.object(urllib.request, "urlopen", side_effect=fake_urlopen):
+            res = client.post(
+                f"/v1/agents/approvals/{ticket_id}/decision",
+                json={"decision": "APPROVED", "notes": "Dispatch via n8n"},
+                headers=_auth_header(ctx["tokens"]["finance"]),
+            )
+            assert res.status_code == 200
+            data = res.json()
+            assert data["status"] == "APPROVED"
+            assert data["dispatch_status"] == "DISPATCH_FAILED"
+            assert data["dispatch_result"]["error_type"] == "webhook_timeout"
+            assert captured_timeout["value"] <= 10.0
+
+            conn = sandbox_store.get_connection()
+            row = conn.execute("SELECT * FROM sandbox_approvals WHERE id = ?", (ticket_id,)).fetchone()
+            conn.close()
+            assert row["dispatch_status"] == "DISPATCH_FAILED"
+    finally:
+        _cleanup_tenants(ctx)
+
+
+def test_post_generation_mutating_output_without_keywords_requires_approval():
+    ctx = _seed_tenant_users()
+    try:
+        fake_model = MagicMock()
+        fake_model.generate_recommendation.return_value = {
+            "agent": "inventory",
+            "summary": "Rephrased prompt produced a direct price mutation.",
+            "recommendation": "Update Tata Salt selling price immediately.",
+            "action_type": "UPDATE_PRICE",
+            "structured_payload": {"sku": "TATA_SALT_1KG", "recommended_mrp": 30},
+            "evidence": [],
+            "confidence_score": 0.91,
+        }
+        with patch("sandbox.api.get_model", return_value=fake_model):
+            res = client.post(
+                "/v1/agents/run",
+                json={"agent": "inventory", "question": "Help optimize my shelf display"},
+                headers=_auth_header(ctx["tokens"]["owner"]),
+            )
+            assert res.status_code == 200
+            data = res.json()
+            assert data["status"] == "APPROVAL_REQUIRED"
+            assert data["policy"]["requires_maker_checker"] is True
+            assert data["approval_ticket_id"] is not None
+            assert data["simulated_action_taken"] is False
+
+            conn = sandbox_store.get_connection()
+            ticket = conn.execute(
+                "SELECT * FROM sandbox_approvals WHERE id = ?",
+                (data["approval_ticket_id"],),
+            ).fetchone()
+            conn.close()
+            assert ticket is not None
+            assert ticket["status"] == "PENDING"
+            assert ticket["action_proposed"] == "UPDATE_PRICE"
+    finally:
+        _cleanup_tenants(ctx)
+
+
+def test_groq_provider_structured_json_and_factory_fail_fast():
+    ctx = _seed_tenant_users()
+    try:
+        # 1. Valid GroqModel structured JSON response through POST /v1/agents/run
+        groq_json_payload = {
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "summary": "Groq analyzed slow-moving stock.",
+                                "recommendation": "Bundle mustard oil with atta for weekend sale.",
+                                "action_type": "RECOMMENDATION_ONLY",
+                                "structured_payload": {"skus": ["SKU_OIL_1L"]},
+                                "confidence_score": 0.94,
+                                "evidence": [
+                                    {"source": "groq_llama", "key": "model", "value": "llama-3.3-70b-versatile", "confidence": 0.94}
+                                ],
+                            }
+                        )
+                    }
+                }
+            ]
+        }
+
+        class _FakeHTTPResp:
+            def __init__(self, body_bytes):
+                self._body = body_bytes
+
+            def read(self):
+                return self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+        with patch.dict(os.environ, {"MODEL_PROVIDER": "groq", "GROQ_API_KEY": "gsk_test_key_123"}), patch.object(
+            urllib.request,
+            "urlopen",
+            return_value=_FakeHTTPResp(json.dumps(groq_json_payload).encode("utf-8")),
+        ):
+            model = get_model()
+            assert isinstance(model, GroqModel)
+            assert model.model_name == "llama-3.3-70b-versatile"
+
+            res = client.post(
+                "/v1/agents/run",
+                json={"agent": "inventory", "question": "Analyze slow moving stock"},
+                headers=_auth_header(ctx["tokens"]["owner"]),
+            )
+            assert res.status_code == 200
+            data = res.json()
+            assert data["status"] == "COMPLETED"
+            assert data["recommendation"]["summary"] == "Groq analyzed slow-moving stock."
+
+        # 2. Unknown provider fails fast (no silent fallback to MockModel) -> 503 + FAILED audit row
+        with patch.dict(os.environ, {"MODEL_PROVIDER": "unknown_provider"}):
+            res_unknown = client.post(
+                "/v1/agents/run",
+                json={"agent": "inventory", "question": "Analyze slow moving stock"},
+                headers=_auth_header(ctx["tokens"]["owner"]),
+            )
+            assert res_unknown.status_code == 503
+            conn = sandbox_store.get_connection()
+            failed_row = conn.execute(
+                "SELECT * FROM sandbox_audit_events WHERE tenant_id = ? AND status = 'FAILED' ORDER BY created_at DESC LIMIT 1",
+                (ctx["biz_a"],),
+            ).fetchone()
+            conn.close()
+            assert failed_row is not None
+    finally:
+        _cleanup_tenants(ctx)
+
+
+def test_provider_outages_return_502_or_503_and_log_failed_audit():
+    ctx = _seed_tenant_users()
+    try:
+        # 1. Groq upstream HTTP 500 -> 502 + FAILED audit event
+        http_err = urllib.error.HTTPError(
+            url="https://api.groq.com/openai/v1/chat/completions",
+            code=500,
+            msg="Internal Server Error",
+            hdrs=None,
+            fp=io.BytesIO(b"upstream failure"),
+        )
+        with patch.dict(os.environ, {"MODEL_PROVIDER": "groq", "GROQ_API_KEY": "gsk_test_key"}), patch.object(
+            urllib.request, "urlopen", side_effect=http_err
+        ):
+            res_groq = client.post(
+                "/v1/agents/run",
+                json={"agent": "inventory", "question": "Check slow moving stock"},
+                headers=_auth_header(ctx["tokens"]["owner"]),
+            )
+            assert res_groq.status_code == 502
+
+        # 2. Ollama unreachable -> 503 + FAILED audit event
+        with patch.dict(os.environ, {"MODEL_PROVIDER": "ollama"}), patch.object(
+            urllib.request, "urlopen", side_effect=urllib.error.URLError("connection refused")
+        ):
+            res_ollama = client.post(
+                "/v1/agents/run",
+                json={"agent": "inventory", "question": "Check slow moving stock"},
+                headers=_auth_header(ctx["tokens"]["owner"]),
+            )
+            assert res_ollama.status_code == 503
+
+        # 3. Vertex unavailable -> 503 + FAILED audit event
+        with patch.dict(os.environ, {"MODEL_PROVIDER": "vertex"}):
+            vertex = VertexModel()
+            vertex.client = None
+            with patch("sandbox.api.get_model", return_value=vertex):
+                res_vertex = client.post(
+                    "/v1/agents/run",
+                    json={"agent": "inventory", "question": "Check slow moving stock"},
+                    headers=_auth_header(ctx["tokens"]["owner"]),
+                )
+                assert res_vertex.status_code == 503
+
+        # Verify 3 FAILED audit rows were recorded for this tenant
+        conn = sandbox_store.get_connection()
+        failed_rows = conn.execute(
+            "SELECT * FROM sandbox_audit_events WHERE tenant_id = ? AND status = 'FAILED'",
+            (ctx["biz_a"],),
+        ).fetchall()
+        conn.close()
+        assert len(failed_rows) == 3
+    finally:
+        _cleanup_tenants(ctx)
+
+
 if __name__ == "__main__":
     test_sandbox_health_and_agent_list_public()
     test_run_requires_bearer_token_401()
@@ -356,4 +690,10 @@ if __name__ == "__main__":
     test_run_blocked_financial_and_ledger_action_persists_ticket()
     test_approval_decision_workflow_and_edge_cases()
     test_sqlite_write_failure_returns_500()
-    print("ALL 8 SANDBOX API ENDPOINT TESTS PASSED!")
+    test_get_approvals_and_audit_tenant_isolated_and_filtered()
+    test_approval_dispatches_once_and_idempotency_409()
+    test_dispatch_webhook_timeout_persists_dispatch_failed()
+    test_post_generation_mutating_output_without_keywords_requires_approval()
+    test_groq_provider_structured_json_and_factory_fail_fast()
+    test_provider_outages_return_502_or_503_and_log_failed_audit()
+    print("ALL 14 SANDBOX API ENDPOINT TESTS PASSED!")
