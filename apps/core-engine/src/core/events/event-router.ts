@@ -4,6 +4,7 @@ import { BaseEvent, EventType, EventStatus } from './types';
 import { EventStore } from './event-store';
 
 export const DEAD_LETTER_QUEUE_NAME = 'dead_letter';
+export const N8N_DISPATCHER_QUEUE_NAME = 'n8n_dispatcher';
 const DEFAULT_RETRY_ATTEMPTS = 3;
 const DEFAULT_BACKOFF_DELAY_MS = 2000;
 
@@ -230,6 +231,8 @@ export class EventRouter {
       'inventory_agent',
       'onboarding_agent',
       'knowledge_agent',
+      // Outbound automation webhook dispatcher
+      N8N_DISPATCHER_QUEUE_NAME,
     ];
 
     const isProduction = process.env.NODE_ENV === 'production';
@@ -362,6 +365,7 @@ export class EventRouter {
 
       case EventType.BILL_PARSED:
         await this.enqueue('customer_intelligence', savedEvent);
+        await this.enqueue(N8N_DISPATCHER_QUEUE_NAME, savedEvent);
         break;
 
       case EventType.CUSTOMER_UPDATED:
@@ -374,6 +378,7 @@ export class EventRouter {
 
       case EventType.SALE_ADD:
         await this.enqueue('customer_intelligence', savedEvent);
+        await this.enqueue(N8N_DISPATCHER_QUEUE_NAME, savedEvent);
         break;
 
       // Multi-modal capture channels (voice / photo / OCR / vision)
@@ -402,6 +407,7 @@ export class EventRouter {
 
       case EventType.STOCK_MOVED:
         await this.enqueue('reply_generator', savedEvent);
+        await this.enqueue(N8N_DISPATCHER_QUEUE_NAME, savedEvent);
         break;
 
       case EventType.ONBOARD_START:
@@ -411,6 +417,7 @@ export class EventRouter {
       case EventType.STORE_ONBOARDED:
         await this.enqueue('inventory_agent', savedEvent); // seed template inventory
         await this.enqueue('reply_generator', savedEvent);
+        await this.enqueue(N8N_DISPATCHER_QUEUE_NAME, savedEvent);
         break;
 
       case EventType.KNOWLEDGE_CAPTURED:

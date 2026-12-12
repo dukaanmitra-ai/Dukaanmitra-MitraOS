@@ -1,14 +1,37 @@
-
-import { GoogleGenAI, Type } from "@google/genai";
-import { 
-  ParsedBill, 
-  Transaction, 
-  BlogPost, 
-  OpsHealthSnapshot, 
+import {
+  ParsedBill,
+  Transaction,
+  BlogPost,
+  OpsHealthSnapshot,
   AgentRoutingResponse,
-  ChatHistoryMessage
+  ChatHistoryMessage,
 } from "../types";
+import { defaultLlmRouter, LlmRouter } from "../server/llmRouter";
 import { memoryService } from "./memoryService";
+
+export class FeatureUnavailableError extends Error {
+  readonly code = "FEATURE_UNAVAILABLE";
+  readonly feature: string;
+
+  constructor(feature: string, reason?: string) {
+    super(
+      reason ||
+        `Feature "${feature}" is not currently backed by a verified AI model or service.`,
+    );
+    this.name = "FeatureUnavailableError";
+    this.feature = feature;
+  }
+}
+
+let activeRouter: LlmRouter = defaultLlmRouter;
+
+export function setLlmRouter(router: LlmRouter): void {
+  activeRouter = router;
+}
+
+export function getLlmRouter(): LlmRouter {
+  return activeRouter;
+}
 
 const DUKAAN_MITRA_v2_SYSTEM_PROMPT = `
 Role: DukaanMitra v2.0 "Bharat OS" AI Orchestrator.
@@ -21,44 +44,44 @@ Capabilities:
 Tone: Helpful "Digital Dost" (Hinglish/English).
 `;
 
-const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function parseJsonResponse<T>(raw: string, fallback: T): T {
+  const cleaned = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  if (!cleaned) return fallback;
+  return JSON.parse(cleaned) as T;
+}
 
 // Agent Swarm: Triage logic
-export const routeMessage = async (text: string, _storeId: string): Promise<AgentRoutingResponse> => {
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  const model = ai.models.get("gemini-1.5-flash");
-  
-  const response = await model.generateContent({
-    contents: [{ role: 'user', parts: [{ text: `Triage this user message from a shopkeeper or customer: "${text}"` }] }],
-    config: {
-      systemInstruction: "Classify into ORDER, CREDIT, INVENTORY, or GENERAL. Return JSON. Reasoning must be short.",
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          intent: { type: Type.STRING, enum: ['ORDER', 'CREDIT', 'INVENTORY', 'GENERAL', 'CLARIFICATION'] },
-          confidence: { type: Type.NUMBER },
-          reasoning: { type: Type.STRING },
-          suggestedAgent: { type: Type.STRING }
-        },
-        required: ["intent", "confidence", "reasoning", "suggestedAgent"]
-      }
-    }
+export const routeMessage = async (
+  text: string,
+  shopId: string,
+): Promise<AgentRoutingResponse> => {
+  const result = await activeRouter.generate({
+    prompt: `Triage this user message from a shopkeeper or customer: "${text}"`,
+    systemInstruction:
+      'Classify into ORDER, CREDIT, INVENTORY, GENERAL, or CLARIFICATION. Return ONLY a JSON object with keys: {"intent": "ORDER"|"CREDIT"|"INVENTORY"|"GENERAL"|"CLARIFICATION", "confidence": number, "reasoning": string, "suggestedAgent": string}. Reasoning must be short.',
+    shopId,
+    responseMimeType: "application/json",
   });
-  
-  return JSON.parse(response.text || '{}');
+
+  return parseJsonResponse<AgentRoutingResponse>(
+    result.text,
+    {} as AgentRoutingResponse,
+  );
 };
 
 // Main Chat with Memory Context
 export const generateV2Response = async (
-  prompt: string, 
-  storeId: string, 
-  customerName?: string, 
-  history: ChatHistoryMessage[] = []
+  prompt: string,
+  storeId: string,
+  customerName?: string,
+  history: ChatHistoryMessage[] = [],
 ): Promise<string> => {
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  const model = ai.models.get("gemini-1.5-flash");
-
   // 1. Retrieve Memory Context (Mem0g)
   let memoryContext = "";
   if (customerName) {
@@ -68,169 +91,203 @@ export const generateV2Response = async (
     }
   }
 
-  // 2. Deterministic Pricing Check (Placeholder for real DB call)
-  const hybridGuardrail = "\n[GUARDRAIL]: If query is about price, ONLY use prices provided in context. Never guess.";
+  // 2. Deterministic Pricing Guardrail
+  const hybridGuardrail =
+    "\n[GUARDRAIL]: If query is about price, ONLY use prices provided in context. Never guess.";
 
-  const response = await model.generateContent({
-    contents: [
-      { role: 'user', parts: [{ text: DUKAAN_MITRA_v2_SYSTEM_PROMPT + memoryContext + hybridGuardrail }] },
-      ...history.map(m => ({ 
-        role: m.role || (m.sender === 'bot' ? 'model' : 'user'), 
-        parts: [{ text: m.text }] 
-      })),
-      { role: 'user', parts: [{ text: prompt }] }
-    ],
-    config: { temperature: 0.2 } // High deterministic focus
+  const historyLines = history
+    .slice(-10)
+    .map((m) => {
+      const label =
+        m.role === "model" || m.sender === "bot" ? "Munim AI" : "User";
+      return `${label}: ${m.text}`;
+    })
+    .join("\n");
+
+  const fullPrompt = historyLines
+    ? `Previous conversation:\n${historyLines}\n\nUser: ${prompt}`
+    : prompt;
+
+  const result = await activeRouter.generate({
+    prompt: fullPrompt,
+    systemInstruction:
+      DUKAAN_MITRA_v2_SYSTEM_PROMPT + memoryContext + hybridGuardrail,
+    shopId: storeId,
+    temperature: 0.2,
   });
 
   // 3. Post-processing: Extract new memories
-  if (customerName && response.text) {
-     // Trigger background memory extraction (async)
-     extractMemories(storeId, customerName, prompt, response.text);
+  if (customerName && result.text) {
+    void extractMemories(storeId, customerName, prompt, result.text);
   }
 
-  return response.text || "Munim focus kar raha hai...";
+  return result.text || "Munim focus kar raha hai...";
 };
 
-const extractMemories = async (storeId: string, customer: string, input: string, output: string) => {
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  const model = ai.models.get("gemini-1.5-flash");
+const extractMemories = async (
+  storeId: string,
+  customer: string,
+  input: string,
+  output: string,
+) => {
   try {
-    const res = await model.generateContent({
-      contents: [{ role: 'user', parts: [{ text: `Extract customer preferences or debts from this chat:\nUser: ${input}\nAI: ${output}` }] }],
-      config: {
-        systemInstruction: "Return JSON array of {relationship: string, target: string, type: string}. Example: {relationship: 'prefers', target: 'Amul Milk', type: 'preference'}",
-        responseMimeType: "application/json"
-      }
+    const res = await activeRouter.generate({
+      prompt: `Extract customer preferences or debts from this chat:\nUser: ${input}\nAI: ${output}`,
+      systemInstruction:
+        'Return a JSON object {"memories": [{"relationship": string, "target": string, "type": string}]}. Example: {"memories": [{"relationship": "prefers", "target": "Amul Milk", "type": "preference"}]}.',
+      shopId: storeId,
+      responseMimeType: "application/json",
     });
-    const memories = JSON.parse(res.text || '[]');
+    const parsed = parseJsonResponse<
+      | Array<{ relationship: string; target: string; type: string }>
+      | { memories?: Array<{ relationship: string; target: string; type: string }> }
+    >(res.text, []);
+    const memories = Array.isArray(parsed) ? parsed : (parsed.memories ?? []);
     for (const m of memories) {
-      await memoryService.remember(storeId, customer, m.type, m.relationship, m.target);
+      await memoryService.remember(
+        storeId,
+        customer,
+        m.type,
+        m.relationship,
+        m.target,
+      );
     }
   } catch (e) {
     console.warn("Memory extraction failed", e);
   }
 };
 
-export const parseMessage = async (text: string, context?: string, retries = 2): Promise<ParsedBill & { logic_trace: string[] }> => {
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+export const parseMessage = async (
+  text: string,
+  context?: string,
+  retries = 2,
+): Promise<ParsedBill & { logic_trace: string[] }> => {
   try {
-    const response = await ai.models.generateContent({
-      model: "gemini-3-pro-preview",
-      contents: [{ parts: [{ text: `[STATE]: ${context || 'Initial'}\n[INGRESS]: ${text}` }] }],
-      config: {
-        systemInstruction: "[SYSTEM_PROTOCOL: MUNIM_INTELLIGENCE_v1M] STRICT JSON OUTPUT.",
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            action: { type: Type.STRING },
-            customer_name: { type: Type.STRING },
-            amount: { type: Type.NUMBER },
-            items: { type: Type.STRING },
-            confidence: { type: Type.NUMBER },
-            user_message: { type: Type.STRING },
-            strategic_intent: { type: Type.STRING },
-            logic_trace: { type: Type.ARRAY, items: { type: Type.STRING } }
-          },
-          required: ["action", "confidence", "user_message", "strategic_intent", "logic_trace"]
-        }
-      }
+    const result = await activeRouter.generate({
+      prompt: `[STATE]: ${context || "Initial"}\n[INGRESS]: ${text}`,
+      systemInstruction:
+        '[SYSTEM_PROTOCOL: MUNIM_INTELLIGENCE_v1M] Return STRICT JSON object with keys: {"action": string, "customer_name"?: string, "amount"?: number, "items"?: string, "confidence": number, "user_message": string, "strategic_intent": string, "logic_trace": string[]}.',
+      responseMimeType: "application/json",
     });
-    return JSON.parse(response.text || '{}');
+    return parseJsonResponse<ParsedBill & { logic_trace: string[] }>(
+      result.text,
+      {} as ParsedBill & { logic_trace: string[] },
+    );
   } catch {
-    if (retries > 0) { await delay(1000); return parseMessage(text, context, retries - 1); }
-    return { action: 'clarification_required', user_message: "Error.", confidence: 0.1, strategic_intent: "Fail.", logic_trace: ["FAIL"] };
+    if (retries > 0) {
+      await delay(1000);
+      return parseMessage(text, context, retries - 1);
+    }
+    return {
+      action: "clarification_required",
+      user_message: "Error.",
+      confidence: 0.1,
+      strategic_intent: "Fail.",
+      logic_trace: ["FAIL"],
+    };
   }
 };
 
-export const getSmartSuggestions = async (transactions: Transaction[]): Promise<string[]> => {
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+export const getSmartSuggestions = async (
+  transactions: Transaction[],
+): Promise<string[]> => {
   try {
-    const response = await ai.models.generateContent({
-      model: "gemini-3-flash-preview",
-      contents: `Suggest 3 short WhatsApp commands. Data: ${JSON.stringify(transactions.slice(-5))}`,
-      config: { responseMimeType: "application/json", responseSchema: { type: Type.ARRAY, items: { type: Type.STRING } } }
+    const result = await activeRouter.generate({
+      prompt: `Suggest 3 short WhatsApp commands. Data: ${JSON.stringify(transactions.slice(-5))}`,
+      systemInstruction:
+        'Return ONLY a JSON object {"suggestions": [string, string, string]}.',
+      responseMimeType: "application/json",
     });
-    return JSON.parse(response.text || '[]');
-  } catch { return ["Rahul 500", "Aman 200", "Summary"]; }
+    const parsed = parseJsonResponse<string[] | { suggestions?: string[] }>(
+      result.text,
+      [],
+    );
+    const list = Array.isArray(parsed) ? parsed : (parsed.suggestions ?? []);
+    return list.length > 0 ? list : ["Rahul 500", "Aman 200", "Summary"];
+  } catch {
+    return ["Rahul 500", "Aman 200", "Summary"];
+  }
 };
 
-export const generateMarketingContent = async (type: string, details: string): Promise<string> => {
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  const response = await ai.models.generateContent({ 
-    model: "gemini-3-flash-preview", 
-    contents: `Generate catchy message for ${type}: ${details}.`,
+export const generateMarketingContent = async (
+  type: string,
+  details: string,
+): Promise<string> => {
+  const result = await activeRouter.generate({
+    prompt: `Generate catchy message for ${type}: ${details}.`,
+    systemInstruction:
+      "Draft a concise, respectful Hinglish WhatsApp promotional message for an Indian retail store.",
   });
-  return response.text?.replace(/^"|"$/g, '') || "";
+  return result.text.replace(/^"|"$/g, "") || "";
 };
 
-export const generateMarketingPoster = async (prompt: string): Promise<string> => {
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  const response = await ai.models.generateContent({
-    model: 'gemini-2.5-flash-image',
-    contents: { parts: [{ text: `Indian retail poster: ${prompt}. 4K.` }] },
-    config: { imageConfig: { aspectRatio: "1:1" } }
-  });
-  for (const part of response.candidates[0].content.parts) { if (part.inlineData) return `data:image/png;base64,${part.inlineData.data}`; }
-  return "";
+export const generateMarketingPoster = async (
+  _prompt: string,
+): Promise<string> => {
+  throw new FeatureUnavailableError(
+    "generateMarketingPoster",
+    "Image generation is not yet backed by a verified provider in the shared LLM router.",
+  );
 };
 
-export const generateAlertAction = async (title: string, desc: string): Promise<string> => {
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  const response = await ai.models.generateContent({ 
-    model: "gemini-3-flash-preview", 
-    contents: `WhatsApp nudge for ${title}: ${desc}.`,
+export const generateAlertAction = async (
+  title: string,
+  desc: string,
+): Promise<string> => {
+  const result = await activeRouter.generate({
+    prompt: `WhatsApp nudge for ${title}: ${desc}.`,
+    systemInstruction:
+      "Draft a polite 2-sentence Hinglish WhatsApp reminder message for a shopkeeper's customer.",
   });
-  return response.text?.replace(/^"|"$/g, '') || "";
+  return result.text.replace(/^"|"$/g, "") || "";
 };
 
 export const generateDailyBlogs = async (): Promise<BlogPost[]> => {
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
   try {
-    const response = await ai.models.generateContent({ 
-      model: "gemini-3-flash-preview", 
-      contents: "Generate 3 retail insight blogs for Indian kirana stores. JSON.", 
-      config: { 
-        responseMimeType: "application/json",
-        responseSchema: { type: Type.ARRAY, items: { type: Type.OBJECT, properties: { id: { type: Type.STRING }, title: { type: Type.STRING }, excerpt: { type: Type.STRING }, content: { type: Type.STRING }, tag: { type: Type.STRING }, date: { type: Type.STRING } } } }
-      } 
+    const result = await activeRouter.generate({
+      prompt:
+        "Generate 3 retail insight blogs for Indian kirana stores. Return JSON.",
+      systemInstruction:
+        'Return ONLY a JSON object {"blogs": [{"id": string, "title": string, "excerpt": string, "content": string, "tag": string, "date": string}]}.',
+      responseMimeType: "application/json",
     });
-    return JSON.parse(response.text || '[]');
-  } catch { return []; }
+    const parsed = parseJsonResponse<BlogPost[] | { blogs?: BlogPost[] }>(
+      result.text,
+      [],
+    );
+    return Array.isArray(parsed) ? parsed : (parsed.blogs ?? []);
+  } catch {
+    return [];
+  }
 };
 
-export const generateSEOContent = async (keyword: string): Promise<{ title: string, content: string, meta: string }> => {
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+export const generateSEOContent = async (
+  keyword: string,
+): Promise<{ title: string; content: string; meta: string }> => {
   try {
-    const response = await ai.models.generateContent({
-      model: "gemini-3-pro-preview",
-      contents: `Generate a high-ranking SEO blog post for the keyword: "${keyword}". Target audience: Indian kirana store owners. Include a catchy title, 800+ words of content in HTML format, and a meta description.`,
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            title: { type: Type.STRING },
-            content: { type: Type.STRING },
-            meta: { type: Type.STRING }
-          },
-          required: ["title", "content", "meta"]
-        }
-      }
+    const result = await activeRouter.generate({
+      prompt: `Generate a high-ranking SEO blog post for the keyword: "${keyword}". Target audience: Indian kirana store owners. Include a catchy title, 800+ words of content in HTML format, and a meta description.`,
+      systemInstruction:
+        'Return ONLY a JSON object {"title": string, "content": string, "meta": string}.',
+      responseMimeType: "application/json",
     });
-    return JSON.parse(response.text || '{}');
+    return parseJsonResponse<{ title: string; content: string; meta: string }>(
+      result.text,
+      { title: "Error", content: "Could not generate content.", meta: "" },
+    );
   } catch (error) {
     console.error("SEO generation error:", error);
     return { title: "Error", content: "Could not generate content.", meta: "" };
   }
 };
 
-export const searchGroundingQuery = async (query: string): Promise<{ text: string, links: { uri: string, title: string }[] }> => {
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  const response = await ai.models.generateContent({ model: "gemini-3-pro-preview", contents: query, config: { tools: [{ googleSearch: {} }] } });
-  const links = response.candidates?.[0]?.groundingMetadata?.groundingChunks?.map((chunk: { web?: { uri?: string, title?: string } }) => ({ uri: chunk.web?.uri || "", title: chunk.web?.title || "Result" })) || [];
-  return { text: response.text || "", links };
+export const searchGroundingQuery = async (
+  _query: string,
+): Promise<{ text: string; links: { uri: string; title: string }[] }> => {
+  throw new FeatureUnavailableError(
+    "searchGroundingQuery",
+    "Live web-search grounding is not yet backed by a verified provider in the shared LLM router.",
+  );
 };
 
 export const generateLandingPage = async (params: {
@@ -240,10 +297,9 @@ export const generateLandingPage = async (params: {
   painPoint: string;
   benefit: string;
   pricing: string;
-  style: 'dark-saas' | 'clean-minimal' | 'bold-startup' | 'enterprise';
-  framework: 'PAS' | 'AIDA' | 'BAB' | '4PS';
+  style: "dark-saas" | "clean-minimal" | "bold-startup" | "enterprise";
+  framework: "PAS" | "AIDA" | "BAB" | "4PS";
 }): Promise<string> => {
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
   const prompt = `
 Generate a high-converting React landing page component for the following product using professional copywriting frameworks and SEO best practices.
 
@@ -293,18 +349,60 @@ STRICT CONVERSION & SEO ARCHITECTURE:
    - Return ONLY valid TSX code for a single file. No markdown block.
 `;
 
-  const response = await ai.models.generateContent({
-    model: "gemini-1.5-pro",
-    contents: prompt
+  const result = await activeRouter.generate({
+    prompt,
+    systemInstruction:
+      "You are an expert React/Tailwind landing page engineer. Return ONLY valid TSX code.",
   });
-  return response.text || "";
+  return result.text || "";
 };
 
-export const getTemporalForecast = async (_transactions: Transaction[]) => ({ predicted_revenue: [100, 200, 150, 300, 250, 400, 350], confidence_interval: "95%", growth_strategy: "Scaling" });
-export const getSystemOptimization = async (_q: string, _s: string) => ({ diagnosis: "Load Balanced", patch_code: "OPTIMIZE_SHARD", impact_analysis: "High", architect_note: "Ready" });
-export const generateOpsDailySummary = async (_s: OpsHealthSnapshot) => ({ latency: "45ms", throughput: 120, errorRate: "0.01%", activeShards: 4, aiAccuracy: "99%", summary: "Stable", cpuLoad: "20%" });
-export const parseImageBill = async (_b: string) => ({ action: 'add_entry' as const, confidence: 0.9, user_message: "Parsed." });
-export const getNearbyLogistics = async (_la: number, _lo: number) => ({ text: "Available", links: [] });
-export const animateImage = async (_b: string, _p: string) => "";
-export const analyzeVideo = async (_b: string, _p: string) => "";
-export const fastChat = async (_p: string) => "Fast response.";
+export const fastChat = async (prompt: string): Promise<string> => {
+  const result = await activeRouter.generate({
+    prompt,
+    systemInstruction:
+      "You are Munim AI, a concise Hinglish/English retail assistant for Indian shopkeepers.",
+  });
+  return result.text;
+};
+
+export const getTemporalForecast = async (
+  _transactions: Transaction[],
+): Promise<never> => {
+  throw new FeatureUnavailableError("getTemporalForecast");
+};
+
+export const getSystemOptimization = async (
+  _q: string,
+  _s: string,
+): Promise<never> => {
+  throw new FeatureUnavailableError("getSystemOptimization");
+};
+
+export const generateOpsDailySummary = async (
+  _s: OpsHealthSnapshot,
+): Promise<never> => {
+  throw new FeatureUnavailableError("generateOpsDailySummary");
+};
+
+export const parseImageBill = async (_b: string): Promise<never> => {
+  throw new FeatureUnavailableError(
+    "parseImageBill",
+    "Vision-based bill image parsing is not yet backed by a verified multimodal model.",
+  );
+};
+
+export const getNearbyLogistics = async (
+  _la: number,
+  _lo: number,
+): Promise<never> => {
+  throw new FeatureUnavailableError("getNearbyLogistics");
+};
+
+export const animateImage = async (_b: string, _p: string): Promise<never> => {
+  throw new FeatureUnavailableError("animateImage");
+};
+
+export const analyzeVideo = async (_b: string, _p: string): Promise<never> => {
+  throw new FeatureUnavailableError("analyzeVideo");
+};

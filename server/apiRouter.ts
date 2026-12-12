@@ -42,6 +42,13 @@ import {
   type OnboardingStoreAdapter,
 } from "./security/shopOnboarding";
 import { ServerSecurityError } from "./security/firebaseAdmin";
+import {
+  defaultLlmRouter,
+  LlmRouter,
+  LlmRouterError,
+  type LlmGenerateParams,
+  type LlmGenerateResult,
+} from "./llmRouter";
 
 export interface ApiRouterDeps {
   authDeps?: AuthVerificationDeps;
@@ -54,6 +61,7 @@ export interface ApiRouterDeps {
   rateLimiter?: InMemoryRateLimiter;
   aiMaxRequestsPerMinute?: number;
   munimMaxRequestsPerMinute?: number;
+  llmRouter?: LlmRouter;
   generateText?: (params: {
     prompt: string;
     systemInstruction: string;
@@ -79,74 +87,21 @@ function defaultLoadLlmsKnowledge(): string {
   return "DukaanMitra OS (Munim AI) is India's WhatsApp-native AI business operating system for local shopkeepers, offering voice billing, udhaar khata reminders with UPI links, smart inventory tracking, and Google review automation. Official site: https://dukaanmitra.in.";
 }
 
-async function defaultGenerateCopilotText(params: {
-  prompt: string;
-  systemInstruction: string;
-  shopId?: string;
-  authorization?: string;
-  channel?: string;
-}): Promise<string> {
-  const aiServiceUrl = (
-    process.env.AI_SERVICE_URL || "http://127.0.0.1:8000"
-  ).replace(/\/+$/, "");
-
-  const authHeader =
-    params.authorization ||
-    (process.env.AI_SERVICE_TOKEN
-      ? `Bearer ${process.env.AI_SERVICE_TOKEN.trim()}`
-      : undefined);
-
-  const controller = new AbortController();
-  const timeoutHandle = setTimeout(() => controller.abort(), AI_TIMEOUT_MS);
-
+async function generateWithLlmRouter(
+  router: LlmRouter,
+  params: LlmGenerateParams,
+): Promise<LlmGenerateResult> {
   try {
-    const response = await withTimeout(
-      fetch(`${aiServiceUrl}/api/v1/ai/copilot/generate`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(authHeader ? { Authorization: authHeader } : {}),
-        },
-        body: JSON.stringify({
-          prompt: params.prompt,
-          systemInstruction: params.systemInstruction,
-          shopId: params.shopId,
-          channel: params.channel || "mitra-os-desktop",
-        }),
-        signal: controller.signal,
-      }),
+    return await withTimeout(
+      router.generate({ ...params, timeoutMs: AI_TIMEOUT_MS }),
       AI_TIMEOUT_MS,
       "AI response",
     );
-
-    if (response.status === 401 || response.status === 403) {
-      throw new ServerSecurityError(
-        response.status,
-        "AI_AUTHORIZATION_FAILED",
-        "Not authorized to invoke AI service for this shop.",
-      );
+  } catch (error) {
+    if (error instanceof LlmRouterError) {
+      throw new ServerSecurityError(error.statusCode, error.code, error.message);
     }
-
-    if (!response.ok) {
-      throw new ServerSecurityError(
-        502,
-        "AI_UPSTREAM_ERROR",
-        "AI service returned an error.",
-      );
-    }
-
-    const data = (await response.json()) as { text?: string; message?: string };
-    const text = (data.text || data.message || "").trim();
-    if (!text) {
-      throw new ServerSecurityError(
-        502,
-        "AI_EMPTY_RESPONSE",
-        "No response returned from AI service.",
-      );
-    }
-    return text;
-  } finally {
-    clearTimeout(timeoutHandle);
+    throw error;
   }
 }
 
@@ -200,7 +155,28 @@ export function mountHardenedApiRoutes(
   deps: ApiRouterDeps = {},
 ): void {
   const rateLimiter = deps.rateLimiter ?? new InMemoryRateLimiter();
-  const generateText = deps.generateText ?? defaultGenerateCopilotText;
+  const llmRouter = deps.llmRouter ?? defaultLlmRouter;
+
+  const generateWithMetadata = async (params: {
+    prompt: string;
+    systemInstruction: string;
+    shopId?: string;
+    authorization?: string;
+    channel?: string;
+  }): Promise<LlmGenerateResult> => {
+    if (deps.generateText) {
+      const startedAt = Date.now();
+      const text = await deps.generateText(params);
+      return {
+        text,
+        provider: "groq",
+        model: "injected-override",
+        latencyMs: Date.now() - startedAt,
+        fallbackTriggered: false,
+      };
+    }
+    return generateWithLlmRouter(llmRouter, params);
+  };
 
   // Strict CORS on /api/* (no wildcard *)
   app.use("/api", createCorsMiddleware(deps.allowedOrigins));
@@ -295,7 +271,7 @@ export function mountHardenedApiRoutes(
             : sanitized,
         );
 
-        const reply = await generateText({
+        const llmResult = await generateWithMetadata({
           prompt: untrustedPrompt,
           systemInstruction:
             "You are Munim AI, the friendly official website assistant for DukaanMitra OS (https://dukaanmitra.in). " +
@@ -306,7 +282,27 @@ export function mountHardenedApiRoutes(
             knowledge.slice(0, 12000),
         });
 
-        return res.json({ reply });
+        await recordSecurityAudit(
+          {
+            actorId: req.ip ?? "anonymous",
+            actorRole: "public",
+            action: "ai:munim_chat",
+            targetType: "ai",
+            outcome: "ALLOW",
+            metadata: {
+              provider: llmResult.provider,
+              model: llmResult.model,
+              latencyMs: llmResult.latencyMs,
+              fallbackTriggered: llmResult.fallbackTriggered,
+              ...(llmResult.fallbackReason
+                ? { fallbackReason: llmResult.fallbackReason }
+                : {}),
+            },
+          },
+          deps.auditSink,
+        );
+
+        return res.json({ reply: llmResult.text });
       } catch (error) {
         return sendSafeError(res, error);
       }
@@ -466,7 +462,7 @@ export function mountHardenedApiRoutes(
           );
         }
 
-        const reply = await generateText({
+        const llmResult = await generateWithMetadata({
           prompt: wrapUntrustedContentForLlm("merchant_chat", sanitized),
           systemInstruction:
             `You are Munim AI for verified shop "${parsed.data.shopId}" (actor role: ${ctx.role}). ` +
@@ -485,11 +481,20 @@ export function mountHardenedApiRoutes(
             targetType: "shop",
             shopId: parsed.data.shopId,
             outcome: "ALLOW",
+            metadata: {
+              provider: llmResult.provider,
+              model: llmResult.model,
+              latencyMs: llmResult.latencyMs,
+              fallbackTriggered: llmResult.fallbackTriggered,
+              ...(llmResult.fallbackReason
+                ? { fallbackReason: llmResult.fallbackReason }
+                : {}),
+            },
           },
           deps.auditSink,
         );
 
-        return res.json({ reply });
+        return res.json({ reply: llmResult.text });
       } catch (error) {
         return sendSafeError(res, error);
       }
@@ -527,7 +532,7 @@ export function mountHardenedApiRoutes(
           );
         }
 
-        const content = await generateText({
+        const llmResult = await generateWithMetadata({
           prompt: wrapUntrustedContentForLlm("marketing_request", sanitized),
           systemInstruction:
             "Draft a concise, respectful Hinglish WhatsApp promotional message for an Indian retail store. " +
@@ -545,11 +550,20 @@ export function mountHardenedApiRoutes(
             targetType: "shop",
             shopId: parsed.data.shopId,
             outcome: "ALLOW",
+            metadata: {
+              provider: llmResult.provider,
+              model: llmResult.model,
+              latencyMs: llmResult.latencyMs,
+              fallbackTriggered: llmResult.fallbackTriggered,
+              ...(llmResult.fallbackReason
+                ? { fallbackReason: llmResult.fallbackReason }
+                : {}),
+            },
           },
           deps.auditSink,
         );
 
-        return res.json({ content });
+        return res.json({ content: llmResult.text });
       } catch (error) {
         return sendSafeError(res, error);
       }
@@ -587,7 +601,7 @@ export function mountHardenedApiRoutes(
           );
         }
 
-        const nudge = await generateText({
+        const llmResult = await generateWithMetadata({
           prompt: wrapUntrustedContentForLlm("alert_context", sanitized),
           systemInstruction:
             "Draft a polite 2-sentence Hinglish WhatsApp reminder message for a shopkeeper's customer. " +
@@ -605,11 +619,20 @@ export function mountHardenedApiRoutes(
             targetType: "shop",
             shopId: parsed.data.shopId,
             outcome: "ALLOW",
+            metadata: {
+              provider: llmResult.provider,
+              model: llmResult.model,
+              latencyMs: llmResult.latencyMs,
+              fallbackTriggered: llmResult.fallbackTriggered,
+              ...(llmResult.fallbackReason
+                ? { fallbackReason: llmResult.fallbackReason }
+                : {}),
+            },
           },
           deps.auditSink,
         );
 
-        return res.json({ nudge });
+        return res.json({ nudge: llmResult.text });
       } catch (error) {
         return sendSafeError(res, error);
       }

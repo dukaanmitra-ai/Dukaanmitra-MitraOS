@@ -4,7 +4,8 @@ import dotenv from 'dotenv';
 import path from 'path';
 
 import { EventStore } from './core/events/event-store';
-import { EventRouter } from './core/events/event-router';
+import { EventRouter, N8N_DISPATCHER_QUEUE_NAME } from './core/events/event-router';
+import { N8nWebhookDispatcher } from './core/integration/n8n-webhook.dispatcher';
 import { BillParserAgent } from './core/agents/bill-parser.agent';
 import { CustomerIntelligenceAgent } from './core/agents/customer-intelligence.agent';
 import { ReplyGeneratorAgent } from './core/agents/reply-generator.agent';
@@ -19,6 +20,7 @@ import { WhatsAppSender } from './channels/whatsapp/sender';
 import { createWhatsAppRoutes } from './api/routes/whatsapp.routes';
 import { createAppRoutes } from './api/routes/app.routes';
 import { createOndcRoutes } from './api/routes/ondc.routes';
+import { mountBaazarSyncAndSyncRoutes } from './api/routes/integration-mounting';
 
 dotenv.config();
 
@@ -139,9 +141,18 @@ if (knowledgeQueue) {
   knowledgeQueue.process(async (job) => { await knowledgeAgent.process(job); });
 }
 
+const n8nWebhookDispatcher = new N8nWebhookDispatcher();
+const n8nDispatcherQueue = eventRouter.getQueue(N8N_DISPATCHER_QUEUE_NAME);
+if (n8nDispatcherQueue) {
+  n8nDispatcherQueue.process(async (job) => {
+    await n8nWebhookDispatcher.process(job);
+  });
+}
+
 app.use('/whatsapp', createWhatsAppRoutes(webhookHandler, prisma, eventRouter));
 app.use('/api', createAppRoutes(eventRouter, prisma));
 app.use('/ondc', createOndcRoutes(prisma, eventRouter));
+mountBaazarSyncAndSyncRoutes(app, prisma);
 
 app.get('/api/info', (req, res) => {
   res.json({

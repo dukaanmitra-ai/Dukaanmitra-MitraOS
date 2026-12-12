@@ -7,7 +7,7 @@ import os
 class SandboxConfig:
     EXECUTION_MODE = os.getenv("EXECUTION_MODE", "sandbox")
     MODEL_PROVIDER = os.getenv("MODEL_PROVIDER", "mock").lower()  # groq | ollama | vertex | mock
-    MODEL_NAME = os.getenv("MODEL_NAME", "gemini-3.8-flash")
+    MODEL_NAME = os.getenv("MODEL_NAME", "gemini-2.5-flash")
 
     # Groq Cloud Inference (Llama-3.3-70b-versatile)
     GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
