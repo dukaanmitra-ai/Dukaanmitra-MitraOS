@@ -13,6 +13,13 @@ import {
 } from "lucide-react";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/Button";
+import {
+  Drawer,
+  DrawerContent,
+  DrawerTitle,
+  DrawerDescription,
+  DrawerClose,
+} from "./ui/Drawer";
 import { MunimChatWidget } from "./MunimChatWidget";
 
 interface NavItem {
@@ -270,45 +277,40 @@ const Layout: React.FC<LayoutProps> = ({
             <button
               type="button"
               aria-label="Open menu"
+              aria-expanded={mobileDrawerOpen}
               className="lg:hidden p-2 rounded-xl text-on-surface hover:bg-surface-container-low transition-colors cursor-pointer"
               onClick={() => setMobileDrawerOpen(true)}
             >
-              <Menu size={22} />
+              <Menu size={22} aria-hidden="true" />
             </button>
           </div>
         </header>
 
         {/* Mobile Navigation Drawer */}
-        <div
-          className={cn(
-            "fixed inset-0 z-[200] lg:hidden transition-opacity duration-200",
-            mobileDrawerOpen
-              ? "opacity-100 pointer-events-auto"
-              : "opacity-0 pointer-events-none",
-          )}
-        >
-          <div
-            className="absolute inset-0 bg-on-surface/50 backdrop-blur-xs"
-            onClick={closeMobileDrawer}
-          />
-          <div
-            className={cn(
-              "absolute right-0 top-0 h-full w-4/5 max-w-xs bg-surface-container-lowest shadow-2xl flex flex-col pt-6 px-6 pb-8 overflow-y-auto transition-transform duration-200",
-              mobileDrawerOpen ? "translate-x-0" : "translate-x-full",
-            )}
+        <Drawer open={mobileDrawerOpen} onOpenChange={setMobileDrawerOpen}>
+          <DrawerContent
+            side="right"
+            overlayClassName="lg:hidden bg-on-surface/50 backdrop-blur-xs"
+            className="lg:hidden w-4/5 max-w-xs bg-surface-container-lowest pt-6 px-6 pb-8"
           >
             <div className="flex items-center justify-between pb-5 border-b border-outline-variant/25">
-              <span className="text-lg font-extrabold text-on-surface">
-                DukaanMitra OS
-              </span>
-              <button
-                type="button"
-                aria-label="Close menu"
-                className="p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-low cursor-pointer"
-                onClick={closeMobileDrawer}
-              >
-                ✕
-              </button>
+              <DrawerTitle asChild>
+                <span className="text-lg font-extrabold text-on-surface">
+                  DukaanMitra OS
+                </span>
+              </DrawerTitle>
+              <DrawerDescription className="sr-only">
+                Mobile navigation links and account actions
+              </DrawerDescription>
+              <DrawerClose asChild>
+                <button
+                  type="button"
+                  aria-label="Close menu"
+                  className="p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-low cursor-pointer"
+                >
+                  <span aria-hidden="true">✕</span>
+                </button>
+              </DrawerClose>
             </div>
 
             <div className="flex flex-col gap-1 mt-4">
@@ -354,8 +356,8 @@ const Layout: React.FC<LayoutProps> = ({
                 {user ? "Go to Dashboard" : "Merchant Login"}
               </button>
             </div>
-          </div>
-        </div>
+          </DrawerContent>
+        </Drawer>
 
         {/* Main Content Component */}
         <main className="flex-1">{children}</main>
@@ -673,37 +675,43 @@ const Layout: React.FC<LayoutProps> = ({
           DukaanMitra
         </Link>
         <Button
+          type="button"
           variant="ghost"
           size="icon"
+          aria-label="Open menu"
+          aria-expanded={mobileDrawerOpen}
           className="text-white hover:bg-white/10"
           onClick={() => setMobileDrawerOpen(!mobileDrawerOpen)}
         >
-          <Menu size={24} />
+          <Menu size={24} aria-hidden="true" />
         </Button>
       </div>
 
       {/* Mobile Drawer */}
-      <div
-        className={cn(
-          "fixed inset-0 z-[200] md:hidden transition-transform duration-300 transform",
-          mobileDrawerOpen ? "translate-x-0" : "translate-x-full",
-        )}
-      >
-        <div
-          className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm"
-          onClick={() => setMobileDrawerOpen(false)}
-        />
-        <div className="absolute right-0 top-0 h-full w-[280px] bg-slate-900 text-white shadow-2xl flex flex-col pt-6 px-4 overflow-y-auto">
+      <Drawer open={mobileDrawerOpen} onOpenChange={setMobileDrawerOpen}>
+        <DrawerContent
+          side="right"
+          overlayClassName="md:hidden bg-slate-900/60 backdrop-blur-sm"
+          className="md:hidden w-[280px] bg-slate-900 text-white pt-6 px-4"
+        >
           <div className="flex justify-between items-center mb-8 px-2">
-            <div className="text-2xl font-black italic tracking-tighter">
-              DukaanMitra
-            </div>
-            <button
-              className="text-slate-400 p-2"
-              onClick={() => setMobileDrawerOpen(false)}
-            >
-              ✕
-            </button>
+            <DrawerTitle asChild>
+              <div className="text-2xl font-black italic tracking-tighter">
+                DukaanMitra
+              </div>
+            </DrawerTitle>
+            <DrawerDescription className="sr-only">
+              Authenticated dashboard navigation menu
+            </DrawerDescription>
+            <DrawerClose asChild>
+              <button
+                type="button"
+                aria-label="Close menu"
+                className="text-slate-400 hover:text-white p-2"
+              >
+                <span aria-hidden="true">✕</span>
+              </button>
+            </DrawerClose>
           </div>
           <nav className="flex-1 space-y-2">
             {navItems.map((item) => (
@@ -739,14 +747,15 @@ const Layout: React.FC<LayoutProps> = ({
               </div>
             )}
             <button
+              type="button"
               onClick={handleLogout}
               className="w-full flex items-center gap-3 py-3 px-4 bg-rose-500/10 text-rose-400 rounded-xl font-bold text-xs uppercase tracking-widest"
             >
               <LogOut size={16} /> End Session
             </button>
           </div>
-        </div>
-      </div>
+        </DrawerContent>
+      </Drawer>
 
       {/* Desktop Sidebar */}
       <aside className="hidden md:flex w-72 bg-slate-900 text-white flex-col shrink-0 border-r border-white/5 sticky top-0 h-[100dvh]">

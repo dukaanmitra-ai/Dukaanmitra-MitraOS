@@ -22,6 +22,13 @@ import {
   Cell,
 } from "recharts";
 import { cn } from "../lib/utils";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+  DialogClose,
+} from "./ui/Dialog";
 import { subscribeShop } from "../services/adapters/shopAdapter";
 import { subscribeCustomers } from "../services/adapters/customerAdapter";
 import { subscribeLedger } from "../services/adapters/ledgerAdapter";
@@ -1240,29 +1247,44 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
       )}
 
       {/* Alert Action Modal */}
-      {selectedAlert && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xl z-[150] flex items-center justify-center p-4">
-          <div className="w-full max-w-xl bg-white rounded-[3rem] overflow-hidden shadow-2xl animate-in zoom-in-95 duration-300 border border-white/10">
+      <Dialog
+        open={Boolean(selectedAlert)}
+        onOpenChange={(open) => {
+          if (!open) setSelectedAlert(null);
+        }}
+      >
+        {selectedAlert && (
+          <DialogContent
+            overlayClassName="z-[150] bg-slate-950/80 backdrop-blur-xl"
+            className="z-[150] max-w-xl bg-white rounded-[3rem] overflow-hidden shadow-2xl animate-in zoom-in-95 duration-300 border border-white/10"
+          >
             <div className="bg-slate-900 p-8 text-white flex justify-between items-start relative overflow-hidden">
               <div className="relative z-10 space-y-2">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center text-2xl shadow-lg">
                     🧠
                   </div>
-                  <h4 className="font-black text-2xl uppercase tracking-tighter italic leading-none">
-                    Munim Logic Gate
-                  </h4>
+                  <DialogTitle asChild>
+                    <h4 className="font-black text-2xl uppercase tracking-tighter italic leading-none">
+                      Munim Logic Gate
+                    </h4>
+                  </DialogTitle>
                 </div>
-                <p className="text-xs text-indigo-400 uppercase font-black tracking-[0.4em] ml-14 leading-none">
-                  Protocol: {selectedAlert.title}
-                </p>
+                <DialogDescription asChild>
+                  <p className="text-xs text-indigo-400 uppercase font-black tracking-[0.4em] ml-14 leading-none">
+                    Protocol: {selectedAlert.title}
+                  </p>
+                </DialogDescription>
               </div>
-              <button
-                onClick={() => setSelectedAlert(null)}
-                className="relative z-10 text-slate-500 hover:text-white transition-colors"
-              >
-                <span className="text-3xl font-light leading-none">✕</span>
-              </button>
+              <DialogClose asChild>
+                <button
+                  type="button"
+                  aria-label="Close alert modal"
+                  className="relative z-10 text-slate-500 hover:text-white transition-colors"
+                >
+                  <span className="text-3xl font-light leading-none" aria-hidden="true">✕</span>
+                </button>
+              </DialogClose>
               <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-600/20 rounded-full blur-[100px] translate-x-1/3 -translate-y-1/3"></div>
             </div>
 
@@ -1303,6 +1325,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
 
               <div className="grid grid-cols-2 gap-6">
                 <Button
+                  type="button"
                   onClick={() => setSelectedAlert(null)}
                   variant="outline"
                   className="py-5"
@@ -1310,6 +1333,7 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
                   Reject & Close
                 </Button>
                 <Button
+                  type="button"
                   onClick={handleExecuteBlast}
                   isLoading={isBlasting}
                   disabled={isAlertProcessing}
@@ -1326,9 +1350,9 @@ export const StoreDashboard: React.FC<StoreDashboardProps> = ({
                 </Button>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   );
 };
