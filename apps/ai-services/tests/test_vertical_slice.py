@@ -63,7 +63,7 @@ class TestVerticalSlice(unittest.TestCase):
         self.conn.commit()
         self.conn.close()
 
-    def _mcp_ctx(self, role: str = "owner", tenant_id: str = None, human_approved: bool = False) -> VerifiedMcpContext:
+    def _mcp_ctx(self, role: str = "client", tenant_id: str = None, human_approved: bool = False) -> VerifiedMcpContext:
         return VerifiedMcpContext(
             uid="test_actor_1",
             role=role,
@@ -163,42 +163,42 @@ class TestVerticalSlice(unittest.TestCase):
         self.assertEqual(item["recommended_reorder_qty"], 22)
 
     def test_maker_checker_purchase_order_approval(self):
-        """Draft PO cannot be approved by staff; requires owner/manager role with human approval."""
+        """Draft PO cannot be approved by client/sales_rep; requires finance or super_admin with human approval."""
         draft = execute_mcp_tool(
             "create_purchase_order_draft",
             {
                 "supplier_name": "Tata Consumer Products",
                 "items": [{"product_id": self.prod_a_id, "quantity": 50, "unit_cost": 18.0}],
             },
-            context=self._mcp_ctx(role="staff"),
+            context=self._mcp_ctx(role="client"),
         )
         self.assertEqual(draft["status"], "draft")
         po_id = draft["order_id"]
 
-        # Staff approval fails role policy check
+        # Client approval fails policy check (requires finance or super_admin)
         with self.assertRaises(SecurityPolicyException):
             execute_mcp_tool(
                 "approve_purchase_order",
                 {"order_id": po_id, "action": "approve"},
-                context=self._mcp_ctx(role="staff", human_approved=True),
+                context=self._mcp_ctx(role="client", human_approved=True),
             )
 
-        # Owner approval without explicit human approval returns approval_required
+        # Finance approval without explicit human approval returns approval_required
         pending = execute_mcp_tool(
             "approve_purchase_order",
             {"order_id": po_id, "action": "approve"},
-            context=self._mcp_ctx(role="owner", human_approved=False),
+            context=self._mcp_ctx(role="finance", human_approved=False),
         )
         self.assertEqual(pending["status"], "approval_required")
 
-        # Owner approval with explicit human approval succeeds
-        owner_approval = execute_mcp_tool(
+        # Finance approval with human_approved=True succeeds
+        finance_approval = execute_mcp_tool(
             "approve_purchase_order",
             {"order_id": po_id, "action": "approve"},
-            context=self._mcp_ctx(role="owner", human_approved=True),
+            context=self._mcp_ctx(role="finance", human_approved=True),
         )
-        self.assertTrue(owner_approval["success"])
-        self.assertEqual(owner_approval["status"], "approved")
+        self.assertTrue(finance_approval["success"])
+        self.assertEqual(finance_approval["status"], "approved")
 
     def test_gst_invoice_validation(self):
         """Validates GSTIN formatting and calculates intra-state vs inter-state tax breakdown."""
@@ -207,7 +207,7 @@ class TestVerticalSlice(unittest.TestCase):
             "validate_gst_invoice",
             {
                 "supplier_gstin": "27AAPFU0939F1ZV",
-                "recipient_gstin": "27AABCS1429B1ZB",
+                "recipient_gstin": "27AABCS1429B1ZU",
                 "taxable_value": 1000.0,
                 "gst_rate": 18.0,
             },
@@ -226,7 +226,7 @@ class TestVerticalSlice(unittest.TestCase):
             "validate_gst_invoice",
             {
                 "supplier_gstin": "27AAPFU0939F1ZV",
-                "recipient_gstin": "07AAAAA0000A1Z5",
+                "recipient_gstin": "07AAAAA0000A1Z4",
                 "taxable_value": 1000.0,
                 "gst_rate": 18.0,
             },
@@ -242,13 +242,13 @@ class TestVerticalSlice(unittest.TestCase):
         """Matches purchase register against GSTR-2B with mismatch and missing-bill detection."""
         purchase_register = [
             {"supplier_gstin": "27AAPFU0939F1ZV", "invoice_number": "INV-101", "taxable_value": 5000.0, "tax_amount": 900.0},
-            {"supplier_gstin": "07AAAAA0000A1Z5", "invoice_number": "INV-202", "taxable_value": 2000.0, "tax_amount": 360.0},
-            {"supplier_gstin": "24ABCDE1234F1Z5", "invoice_number": "INV-303", "taxable_value": 1500.0, "tax_amount": 75.0} # Not filed by supplier
+            {"supplier_gstin": "07AAAAA0000A1Z4", "invoice_number": "INV-202", "taxable_value": 2000.0, "tax_amount": 360.0},
+            {"supplier_gstin": "24ABCDE1234F1Z6", "invoice_number": "INV-303", "taxable_value": 1500.0, "tax_amount": 75.0} # Not filed by supplier
         ]
         gstr2b_download = [
             {"supplier_gstin": "27AAPFU0939F1ZV", "invoice_number": "INV-101", "taxable_value": 5000.0, "tax_amount": 900.0}, # Matched
-            {"supplier_gstin": "07AAAAA0000A1Z5", "invoice_number": "INV-202", "taxable_value": 1800.0, "tax_amount": 324.0}, # Value Mismatch
-            {"supplier_gstin": "33XYZAB9876C1Z1", "invoice_number": "INV-999", "taxable_value": 3000.0, "tax_amount": 540.0}  # In 2B but Missing in Books
+            {"supplier_gstin": "07AAAAA0000A1Z4", "invoice_number": "INV-202", "taxable_value": 1800.0, "tax_amount": 324.0}, # Value Mismatch
+            {"supplier_gstin": "33XYZAB9876C1Z5", "invoice_number": "INV-999", "taxable_value": 3000.0, "tax_amount": 540.0}  # In 2B but Missing in Books
         ]
 
         result = execute_mcp_tool(
@@ -265,7 +265,9 @@ class TestVerticalSlice(unittest.TestCase):
         self.assertEqual(summary["value_mismatch_count"], 1)
         self.assertEqual(summary["missing_in_2b_count"], 1)
         self.assertEqual(summary["missing_in_books_count"], 1)
+        self.assertEqual(summary["total_eligible_itc"], 900.0)
         self.assertEqual(summary["itc_at_risk_amount"], 75.0)
+        self.assertEqual(result["matched"][0]["tax_amount"], 900.0)
 
     def test_compliance_calendar(self):
         """Returns statutory compliance obligations with law citations."""

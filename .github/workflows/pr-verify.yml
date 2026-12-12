@@ -1,0 +1,328 @@
+name: PR Verification Matrix
+
+on:
+  pull_request:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  detect-changes:
+    name: Detect Changed Surfaces
+    runs-on: ubuntu-latest
+    outputs:
+      core_engine: ${{ steps.filter.outputs.core_engine }}
+      mitra_os_web: ${{ steps.filter.outputs.mitra_os_web }}
+      dukaan_in_next: ${{ steps.filter.outputs.dukaan_in_next }}
+      ai_services: ${{ steps.filter.outputs.ai_services }}
+      whatsapp_gateway: ${{ steps.filter.outputs.whatsapp_gateway }}
+      dukaan_mitra_sdk: ${{ steps.filter.outputs.dukaan_mitra_sdk }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Map changed paths to product surfaces
+        id: filter
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          CHANGED_FILES=""
+          if git rev-parse --verify "origin/${BASE_REF}" >/dev/null 2>&1; then
+            CHANGED_FILES=$(git diff --name-only "origin/${BASE_REF}...HEAD")
+          elif [ -n "${BASE_SHA}" ] && [ -n "${HEAD_SHA}" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            CHANGED_FILES=$(git diff --name-only "${BASE_SHA}" "${HEAD_SHA}")
+          else
+            echo "Unable to compute diff base; defaulting to full surface matrix."
+            CHANGED_FILES="__RUN_ALL__"
+          fi
+
+          run_all=false
+          core_engine=false
+          mitra_os_web=false
+          dukaan_in_next=false
+          ai_services=false
+          whatsapp_gateway=false
+          dukaan_mitra_sdk=false
+
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              __RUN_ALL__|.github/workflows/pr-verify.yml|package.json|package-lock.json|packages/*)
+                run_all=true
+                ;;
+              Dockerfile|Procfile|.env*|*.json|*.yml|*.yaml|*.toml|*.config.*)
+                if [[ "$file" != */* ]]; then
+                  run_all=true
+                fi
+                ;;
+            esac
+
+            case "$file" in
+              apps/core-engine/*) core_engine=true ;;
+              apps/mitra-os-web/*) mitra_os_web=true ;;
+              apps/dukaan-in-next/*) dukaan_in_next=true ;;
+              apps/ai-services/*) ai_services=true ;;
+              apps/whatsapp-gateway/*) whatsapp_gateway=true ;;
+              sdks/dukaan-mitra-sdk/*) dukaan_mitra_sdk=true ;;
+            esac
+          done <<< "$CHANGED_FILES"
+
+          if [ "$run_all" = "true" ]; then
+            core_engine=true
+            mitra_os_web=true
+            dukaan_in_next=true
+            ai_services=true
+            whatsapp_gateway=true
+            dukaan_mitra_sdk=true
+          fi
+
+          {
+            echo "core_engine=${core_engine}"
+            echo "mitra_os_web=${mitra_os_web}"
+            echo "dukaan_in_next=${dukaan_in_next}"
+            echo "ai_services=${ai_services}"
+            echo "whatsapp_gateway=${whatsapp_gateway}"
+            echo "dukaan_mitra_sdk=${dukaan_mitra_sdk}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Surface matrix selection:"
+          echo "  run_all=${run_all}"
+          echo "  core_engine=${core_engine}"
+          echo "  mitra_os_web=${mitra_os_web}"
+          echo "  dukaan_in_next=${dukaan_in_next}"
+          echo "  ai_services=${ai_services}"
+          echo "  whatsapp_gateway=${whatsapp_gateway}"
+          echo "  dukaan_mitra_sdk=${dukaan_mitra_sdk}"
+
+  core-engine:
+    name: Verify Core Engine
+    needs: detect-changes
+    if: ${{ needs.detect-changes.outputs.core_engine == 'true' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/core-engine
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: apps/core-engine/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Run tests
+        run: npm test
+
+  mitra-os-web:
+    name: Verify MitraOS Web
+    needs: detect-changes
+    if: ${{ needs.detect-changes.outputs.mitra_os_web == 'true' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mitra-os-web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: apps/mitra-os-web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        run: npm run build
+
+      - name: Run unit tests
+        run: npx vitest run
+
+  dukaan-in-next:
+    name: Verify Dukaan.in Next.js
+    needs: detect-changes
+    if: ${{ needs.detect-changes.outputs.dukaan_in_next == 'true' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/dukaan-in-next
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: apps/dukaan-in-next/package-lock.json
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build
+        env:
+          NEXT_PUBLIC_FIREBASE_API_KEY: ci-placeholder-api-key
+          NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: ci-placeholder.firebaseapp.com
+          NEXT_PUBLIC_FIREBASE_PROJECT_ID: ci-placeholder
+          NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: ci-placeholder.appspot.com
+          NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: "000000000000"
+          NEXT_PUBLIC_FIREBASE_APP_ID: "1:000000000000:web:000000000000"
+        run: npm run build
+
+  ai-services:
+    name: Verify AI Services
+    needs: detect-changes
+    if: ${{ needs.detect-changes.outputs.ai_services == 'true' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/ai-services
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: apps/ai-services/requirements.txt
+
+      - name: Install dependencies and pytest
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest httpx
+
+      - name: Run Python test suite
+        run: python -m pytest tests/ -v
+
+  whatsapp-gateway:
+    name: Verify WhatsApp Gateway
+    needs: detect-changes
+    if: ${{ needs.detect-changes.outputs.whatsapp_gateway == 'true' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/whatsapp-gateway
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build
+        run: npm run build
+
+  dukaan-mitra-sdk:
+    name: Verify DukaanMitra SDK
+    needs: detect-changes
+    if: ${{ needs.detect-changes.outputs.dukaan_mitra_sdk == 'true' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdks/dukaan-mitra-sdk
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build
+        run: npm run build
+
+  pr-gate-status:
+    name: pr-gate-status
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - detect-changes
+      - core-engine
+      - mitra-os-web
+      - dukaan-in-next
+      - ai-services
+      - whatsapp-gateway
+      - dukaan-mitra-sdk
+    steps:
+      - name: Evaluate PR verification gate
+        shell: bash
+        env:
+          RESULT_DETECT_CHANGES: ${{ needs.detect-changes.result }}
+          RESULT_CORE_ENGINE: ${{ needs.core-engine.result }}
+          RESULT_MITRA_OS_WEB: ${{ needs.mitra-os-web.result }}
+          RESULT_DUKAAN_IN_NEXT: ${{ needs.dukaan-in-next.result }}
+          RESULT_AI_SERVICES: ${{ needs.ai-services.result }}
+          RESULT_WHATSAPP_GATEWAY: ${{ needs.whatsapp-gateway.result }}
+          RESULT_DUKAAN_MITRA_SDK: ${{ needs.dukaan-mitra-sdk.result }}
+        run: |
+          set -euo pipefail
+
+          if [ "${RESULT_DETECT_CHANGES}" != "success" ]; then
+            echo "::error::detect-changes job did not succeed (result=${RESULT_DETECT_CHANGES})"
+            exit 1
+          fi
+
+          failed=0
+          check_job() {
+            local job_name="$1"
+            local job_result="$2"
+            echo "  ${job_name}: ${job_result}"
+            if [ "${job_result}" != "success" ] && [ "${job_result}" != "skipped" ]; then
+              echo "::error::Surface verification job '${job_name}' ended with status '${job_result}'"
+              failed=1
+            fi
+          }
+
+          echo "PR Verification Gate Results:"
+          check_job "core-engine" "${RESULT_CORE_ENGINE}"
+          check_job "mitra-os-web" "${RESULT_MITRA_OS_WEB}"
+          check_job "dukaan-in-next" "${RESULT_DUKAAN_IN_NEXT}"
+          check_job "ai-services" "${RESULT_AI_SERVICES}"
+          check_job "whatsapp-gateway" "${RESULT_WHATSAPP_GATEWAY}"
+          check_job "dukaan-mitra-sdk" "${RESULT_DUKAAN_MITRA_SDK}"
+
+          if [ "${failed}" -ne 0 ]; then
+            exit 1
+          fi
+          echo "All triggered surface checks passed."

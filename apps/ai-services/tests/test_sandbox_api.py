@@ -56,11 +56,11 @@ def _seed_tenant_users():
     conn.execute("INSERT INTO businesses VALUES(?,?,?,?,?)", (biz_a, "Sandbox Shop A", "retail", "INR", now_ts))
     conn.execute("INSERT INTO businesses VALUES(?,?,?,?,?)", (biz_b, "Sandbox Shop B", "retail", "INR", now_ts))
 
-    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_owner, biz_a, "Owner A", "owner", now_ts))
-    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_finance, biz_a, "Finance A", "manager", now_ts))
-    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_staff, biz_a, "Staff A", "staff", now_ts))
-    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_viewer, biz_a, "Viewer A", "viewer", now_ts))
-    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_other, biz_b, "Owner B", "owner", now_ts))
+    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_owner, biz_a, "Owner A", "client", now_ts))
+    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_finance, biz_a, "Finance A", "finance", now_ts))
+    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_staff, biz_a, "Staff A", "sales_rep", now_ts))
+    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_viewer, biz_a, "Viewer A", "delivery_lead", now_ts))
+    conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", (user_other, biz_b, "Owner B", "client", now_ts))
 
     tokens = {
         "owner": f"tok_owner_{uuid.uuid4().hex}",
