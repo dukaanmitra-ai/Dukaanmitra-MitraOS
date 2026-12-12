@@ -113,12 +113,22 @@ export type Interaction = {
 export type GlobalMetrics = {
   id: string;
   version: number;
+  currency?: "INR";
+  period?: string;
   mrr: number;
+  arr?: number;
+  arpu?: number;
   activeSubscriptions: number;
   activeTrials: number;
   churnedShops: number;
   totalShops: number;
   trialToPaidConversionRate: number;
+  newMrr?: number;
+  expansionMrr?: number;
+  contractionMrr?: number;
+  churnedMrr?: number;
+  netNewMrr?: number;
+  mrrByPlan?: Record<"free" | "basic" | "pro" | "enterprise", { shops: number; mrr: number }>;
   updatedAt: any;
   lastReconciledAt?: any;
 };

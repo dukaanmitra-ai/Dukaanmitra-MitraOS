@@ -42,20 +42,27 @@ export default function RevenuePage() {
   };
 
   const lastReconciledLabel = formatTimestamp(metrics.lastReconciledAt ?? metrics.updatedAt);
-  const safeTotalShops = metrics.totalShops > 0 ? metrics.totalShops : 1;
+  const totalShopsSafe = metrics.totalShops > 0 ? metrics.totalShops : 1;
+  const arr = metrics.arr ?? (metrics.mrr ?? 0) * 12;
+  const arpu =
+    metrics.arpu ??
+    (metrics.activeSubscriptions > 0
+      ? Math.round((metrics.mrr ?? 0) / metrics.activeSubscriptions)
+      : 0);
+  const netNewMrr = metrics.netNewMrr ?? 0;
 
   const stats = [
     {
       title: "Monthly Recurring Revenue (MRR)",
       value: `₹${(metrics.mrr ?? 0).toLocaleString('en-IN')}`,
-      description: "Total subscription value of active shops.",
+      description: `ARR: ₹${arr.toLocaleString('en-IN')} · Net New: ${netNewMrr >= 0 ? '+' : ''}₹${netNewMrr.toLocaleString('en-IN')}`,
       icon: <DollarSign className="text-success" />,
-      trend: "up"
+      trend: netNewMrr >= 0 ? "up" : "stable"
     },
     {
       title: "Active Subscriptions",
       value: metrics.activeSubscriptions ?? 0,
-      description: "Paying businesses currently on the platform.",
+      description: `Paying businesses · ARPU ₹${arpu.toLocaleString('en-IN')}/mo`,
       icon: <CreditCard className="text-primary" />,
       trend: "up"
     },
@@ -127,7 +134,7 @@ export default function RevenuePage() {
               <div className="h-2 w-full bg-secondary rounded-full overflow-hidden">
                 <div 
                   className="h-full bg-primary" 
-                  style={{ width: `${(metrics.activeSubscriptions / safeTotalShops) * 100}%` }}
+                  style={{ width: `${(metrics.activeSubscriptions / totalShopsSafe) * 100}%` }}
                 />
               </div>
             </div>
@@ -139,7 +146,7 @@ export default function RevenuePage() {
               <div className="h-2 w-full bg-secondary rounded-full overflow-hidden">
                 <div 
                   className="h-full bg-accent" 
-                  style={{ width: `${(metrics.activeTrials / safeTotalShops) * 100}%` }}
+                  style={{ width: `${(metrics.activeTrials / totalShopsSafe) * 100}%` }}
                 />
               </div>
             </div>
@@ -168,7 +175,7 @@ export default function RevenuePage() {
               <p className="font-bold text-accent flex items-center gap-2">
                 <CreditCard size={16}/> Churn Alert
               </p>
-              <p className="text-muted-foreground mt-1">Churned shops represent {((metrics.churnedShops / safeTotalShops) * 100).toFixed(1)}% of total volume. Analyze 'At-Risk' customers in the Grahak AI module.</p>
+              <p className="text-muted-foreground mt-1">Churned shops represent {((metrics.churnedShops / totalShopsSafe) * 100).toFixed(1)}% of total volume. Analyze 'At-Risk' customers in the Grahak AI module.</p>
             </div>
           </CardContent>
         </Card>

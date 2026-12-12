@@ -71,6 +71,19 @@ const metricsAggregatorFlow = ai.defineFlow(
     let totalShops = 0;
     let expiredShopsTransitioned = 0;
 
+    const mrrByPlan: Record<'free' | 'basic' | 'pro' | 'enterprise', { shops: number; mrr: number }> = {
+      free: { shops: 0, mrr: 0 },
+      basic: { shops: 0, mrr: 0 },
+      pro: { shops: 0, mrr: 0 },
+      enterprise: { shops: 0, mrr: 0 },
+    };
+    const planDefaults: Record<'free' | 'basic' | 'pro' | 'enterprise', number> = {
+      free: 0,
+      basic: PLAN_MRR_INR.basic,
+      pro: PLAN_MRR_INR.pro,
+      enterprise: 9999,
+    };
+
     let lastDoc: QueryDocumentSnapshot | null = null;
     let pendingBatch = adminDb.batch();
     let pendingBatchOps = 0;
@@ -102,6 +115,9 @@ const metricsAggregatorFlow = ai.defineFlow(
         totalShops += 1;
         const data = docSnap.data() ?? {};
         let status = typeof data.status === 'string' ? data.status : '';
+        const rawPlan = data.plan;
+        const plan: 'free' | 'basic' | 'pro' | 'enterprise' =
+          rawPlan === 'basic' || rawPlan === 'pro' || rawPlan === 'enterprise' ? rawPlan : 'free';
 
         // Transition active paid subscriptions whose paid_till has elapsed
         if (status === 'active') {
@@ -124,11 +140,15 @@ const metricsAggregatorFlow = ai.defineFlow(
 
         if (status === 'active') {
           activeSubscriptions += 1;
-          if (typeof data.mrr === 'number' && Number.isFinite(data.mrr) && data.mrr >= 0) {
-            totalMrr += data.mrr;
-          } else if (typeof data.plan === 'string' && PLAN_MRR_INR[data.plan]) {
-            totalMrr += PLAN_MRR_INR[data.plan];
-          }
+          const shopMrr =
+            plan === 'free'
+              ? 0
+              : typeof data.mrr === 'number' && Number.isFinite(data.mrr) && data.mrr >= 0
+                ? Math.round(data.mrr)
+                : planDefaults[plan];
+          totalMrr += shopMrr;
+          mrrByPlan[plan].shops += 1;
+          mrrByPlan[plan].mrr += shopMrr;
         } else if (status === 'trial') {
           activeTrials += 1;
         } else if (status === 'cancelled') {
@@ -144,28 +164,56 @@ const metricsAggregatorFlow = ai.defineFlow(
 
     await flushBatch();
 
-    const denom = activeSubscriptions + activeTrials + churnedShops;
+    const conversionDenominator = activeSubscriptions + activeTrials + churnedShops;
     const conversionRate =
-      activeSubscriptions + churnedShops > 0 && denom > 0
-        ? Number(((activeSubscriptions / denom) * 100).toFixed(2))
+      activeSubscriptions + churnedShops > 0 && conversionDenominator > 0
+        ? Number(((activeSubscriptions / conversionDenominator) * 100).toFixed(2))
         : 0;
+    const arr = totalMrr * 12;
+    const arpu = activeSubscriptions > 0 ? Math.round(totalMrr / activeSubscriptions) : 0;
+    const period = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
 
     const metricsDoc = adminDb.collection('metrics').doc('global');
     await metricsDoc.set(
       {
         id: 'global',
-        version: 1,
+        version: 2,
+        currency: 'INR',
+        period,
         mrr: totalMrr,
+        arr,
+        arpu,
         activeSubscriptions,
         activeTrials,
         churnedShops,
         totalShops,
         trialToPaidConversionRate: conversionRate,
+        mrrByPlan,
         updatedAt: FieldValue.serverTimestamp(),
         lastReconciledAt: FieldValue.serverTimestamp(),
       },
       { merge: true },
     );
+
+    await adminDb
+      .collection('metrics_history')
+      .doc(period)
+      .set(
+        {
+          period,
+          mrr: totalMrr,
+          arr,
+          arpu,
+          activeSubscriptions,
+          activeTrials,
+          churnedShops,
+          totalShops,
+          mrrByPlan,
+          updatedAt: FieldValue.serverTimestamp(),
+          lastReconciledAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
 
     return {
       success: true,
