@@ -80,7 +80,7 @@ export function createCorsMiddleware(allowedOrigins?: Set<string>): RequestHandl
 }
 
 // ============================================================================
-// 3. Sliding/Fixed Window In-Memory Rate Limiter
+// 3. Sliding-Window Rate Limiter (Redis in Production / In-Memory in Dev & Test)
 // ============================================================================
 
 export interface RateLimitOptions {
@@ -90,12 +90,41 @@ export interface RateLimitOptions {
   keyExtractor?: (req: Request) => string;
 }
 
+export interface RateLimitResult {
+  allowed: boolean;
+  remaining: number;
+  retryAfterSeconds: number;
+}
+
+export interface RateLimiter {
+  check(
+    key: string,
+    maxRequests: number,
+    windowMs: number,
+    nowMs?: number,
+  ): RateLimitResult | Promise<RateLimitResult>;
+  clear?(): void | Promise<void>;
+}
+
+/**
+ * Minimal Redis sorted-set client contract compatible with ioredis and test doubles.
+ */
+export interface RedisRateLimitClient {
+  zremrangebyscore(key: string, min: number | string, max: number | string): Promise<number>;
+  zcard(key: string): Promise<number>;
+  zadd(key: string, score: number, member: string): Promise<number | string>;
+  pexpire(key: string, milliseconds: number): Promise<number>;
+  zrange?(key: string, start: number, stop: number, withScores?: "WITHSCORES"): Promise<string[]>;
+  del?(...keys: string[]): Promise<number>;
+  quit?(): Promise<string>;
+}
+
 interface BucketEntry {
   count: number;
   resetAt: number;
 }
 
-export class InMemoryRateLimiter {
+export class InMemoryRateLimiter implements RateLimiter {
   private readonly buckets = new Map<string, BucketEntry>();
 
   check(
@@ -103,7 +132,7 @@ export class InMemoryRateLimiter {
     maxRequests: number,
     windowMs: number,
     nowMs = Date.now(),
-  ): { allowed: boolean; remaining: number; retryAfterSeconds: number } {
+  ): RateLimitResult {
     const existing = this.buckets.get(key);
     if (!existing || nowMs >= existing.resetAt) {
       this.buckets.set(key, { count: 1, resetAt: nowMs + windowMs });
@@ -135,29 +164,134 @@ export class InMemoryRateLimiter {
   }
 }
 
+/**
+ * Shared Redis sliding-window rate limiter backed by sorted sets (ZREMRANGEBYSCORE/ZCARD/ZADD/PEXPIRE)
+ * so per-tenant quotas are enforced consistently across all concurrent Cloud Run replicas.
+ */
+export class RedisRateLimiter implements RateLimiter {
+  private readonly client: RedisRateLimitClient;
+  private readonly keyNamespace: string;
+
+  constructor(client: RedisRateLimitClient, keyNamespace = "dukaanmitra:rl") {
+    this.client = client;
+    this.keyNamespace = keyNamespace;
+  }
+
+  async check(
+    key: string,
+    maxRequests: number,
+    windowMs: number,
+    nowMs = Date.now(),
+  ): Promise<RateLimitResult> {
+    const redisKey = `${this.keyNamespace}:${key}`;
+    const windowStart = nowMs - windowMs;
+
+    await this.client.zremrangebyscore(redisKey, "-inf", windowStart);
+    const currentCount = await this.client.zcard(redisKey);
+
+    if (currentCount >= maxRequests) {
+      let retryAfterSeconds = Math.max(1, Math.ceil(windowMs / 1000));
+      if (this.client.zrange) {
+        const oldest = await this.client.zrange(redisKey, 0, 0, "WITHSCORES");
+        if (oldest.length >= 2) {
+          const oldestScore = Number(oldest[1]);
+          if (Number.isFinite(oldestScore)) {
+            retryAfterSeconds = Math.max(1, Math.ceil((oldestScore + windowMs - nowMs) / 1000));
+          }
+        }
+      }
+      return {
+        allowed: false,
+        remaining: 0,
+        retryAfterSeconds,
+      };
+    }
+
+    const member = `${nowMs}:${crypto.randomUUID()}`;
+    await this.client.zadd(redisKey, nowMs, member);
+    await this.client.pexpire(redisKey, windowMs + 1000);
+
+    return {
+      allowed: true,
+      remaining: Math.max(0, maxRequests - (currentCount + 1)),
+      retryAfterSeconds: Math.max(1, Math.ceil(windowMs / 1000)),
+    };
+  }
+}
+
+let cachedRedisClient: RedisRateLimitClient | null = null;
+let cachedRedisUrl: string | null = null;
+
+function getOrCreateRedisRateLimitClient(redisUrl: string): RedisRateLimitClient {
+  if (cachedRedisClient && cachedRedisUrl === redisUrl) {
+    return cachedRedisClient;
+  }
+  // Lazy dynamic require so dev/test runs without Redis never open sockets.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const RedisCtor = require("ioredis");
+  const Redis = RedisCtor.default ?? RedisCtor;
+  const instance = new Redis(redisUrl, {
+    maxRetriesPerRequest: 2,
+    enableReadyCheck: true,
+  });
+  cachedRedisClient = instance as RedisRateLimitClient;
+  cachedRedisUrl = redisUrl;
+  return cachedRedisClient;
+}
+
+/**
+ * Returns a Redis-backed sliding-window rate limiter when REDIS_URL is configured.
+ * Fails fast in production if REDIS_URL is absent or set to "memory".
+ * Falls back to InMemoryRateLimiter only in non-production dev/test environments.
+ */
+export function createDefaultRateLimiter(
+  redisUrl = process.env.REDIS_URL,
+  nodeEnv = process.env.NODE_ENV,
+): RateLimiter {
+  const normalizedUrl = (redisUrl ?? "").trim();
+  const isProd = nodeEnv === "production";
+
+  if (isProd && (!normalizedUrl || normalizedUrl.toLowerCase() === "memory")) {
+    throw new Error(
+      "REDIS_URL must be configured to a valid Redis URL in production for shared rate limiting.",
+    );
+  }
+
+  if (normalizedUrl && normalizedUrl.toLowerCase() !== "memory") {
+    return new RedisRateLimiter(getOrCreateRedisRateLimitClient(normalizedUrl));
+  }
+
+  return new InMemoryRateLimiter();
+}
+
 export function createRateLimitMiddleware(
   options: RateLimitOptions,
-  limiter = new InMemoryRateLimiter(),
+  limiter?: RateLimiter,
 ): RequestHandler {
-  return (req: Request, res: Response, next: NextFunction): void => {
-    const authUid = (req as Request & { authContext?: { uid?: string } })
-      .authContext?.uid;
-    const rawKey = options.keyExtractor
-      ? options.keyExtractor(req)
-      : authUid ?? req.ip ?? req.socket.remoteAddress ?? "unknown";
-    const key = `${options.keyPrefix}:${rawKey}`;
+  const resolvedLimiter = limiter ?? createDefaultRateLimiter();
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authUid = (req as Request & { authContext?: { uid?: string } })
+        .authContext?.uid;
+      const rawKey = options.keyExtractor
+        ? options.keyExtractor(req)
+        : authUid ?? req.ip ?? req.socket.remoteAddress ?? "unknown";
+      const key = `${options.keyPrefix}:${rawKey}`;
 
-    const result = limiter.check(key, options.maxRequests, options.windowMs);
-    res.setHeader("X-RateLimit-Remaining", String(result.remaining));
-    if (!result.allowed) {
-      res.setHeader("Retry-After", String(result.retryAfterSeconds));
-      res.status(429).json({
-        error: "Too many requests. Please slow down and try again shortly.",
-        code: "RATE_LIMIT_EXCEEDED",
-      });
-      return;
+      const result = await resolvedLimiter.check(key, options.maxRequests, options.windowMs);
+      res.setHeader("X-RateLimit-Remaining", String(result.remaining));
+      if (!result.allowed) {
+        res.setHeader("Retry-After", String(result.retryAfterSeconds));
+        res.status(429).json({
+          error: "Too many requests. Please slow down and try again shortly.",
+          code: "RATE_LIMIT_EXCEEDED",
+        });
+        return;
+      }
+      next();
+    } catch (err) {
+      next(err);
     }
-    next();
   };
 }
 

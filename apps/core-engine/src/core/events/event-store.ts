@@ -7,8 +7,13 @@ export class EventStore {
   private memoryEvents: Map<string, BaseEvent> = new Map();
 
   constructor(prisma?: PrismaClient) {
-    if (process.env.NODE_ENV === 'production' && process.env.DB_MODE === 'memory') {
-      throw new Error('EventStore: DB_MODE=memory is not allowed in production');
+    if (process.env.NODE_ENV === 'production') {
+      if (process.env.DB_MODE === 'memory') {
+        throw new Error('EventStore: DB_MODE=memory is not allowed in production');
+      }
+      if (!prisma) {
+        throw new Error('EventStore: PrismaClient (DATABASE_URL) is required in production');
+      }
     }
     this.prisma = prisma;
   }

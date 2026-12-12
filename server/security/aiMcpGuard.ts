@@ -4,9 +4,10 @@ import type { ServerAuthContext } from "./authContext";
 import { requireActiveUser, requireShopMembership } from "./authorization";
 import { ServerSecurityError } from "./firebaseAdmin";
 import {
-  InMemoryRateLimiter,
+  createDefaultRateLimiter,
   recordSecurityAudit,
   type AuditSink,
+  type RateLimiter,
 } from "./guards";
 
 // ============================================================================
@@ -158,7 +159,7 @@ export const AI_TOOL_REGISTRY: Readonly<Record<string, RegisteredAiTool>> = Obje
   add_ledger_entry_proposal: {
     name: "add_ledger_entry_proposal",
     access: "write",
-    allowedRoles: new Set<MvpRole>(["owner", "staff", "super_admin"]),
+    allowedRoles: new Set<MvpRole>(["client", "finance", "super_admin"]),
     requiresHumanApproval: true,
     maxCallsPerMinute: 20,
     schema: z
@@ -189,7 +190,13 @@ export interface ToolExecutionDecision {
   result?: unknown;
 }
 
-const defaultToolRateLimiter = new InMemoryRateLimiter();
+let defaultToolRateLimiter: RateLimiter | null = null;
+function getDefaultToolRateLimiter(): RateLimiter {
+  if (!defaultToolRateLimiter) {
+    defaultToolRateLimiter = createDefaultRateLimiter();
+  }
+  return defaultToolRateLimiter;
+}
 
 /**
  * Authorizes and executes an AI / MCP tool strictly bound to the verified server AuthContext.
@@ -209,7 +216,7 @@ export async function authorizeAndExecuteAiTool(params: {
     ctx: TenantBoundToolContext,
     validatedArgs: Record<string, unknown>,
   ) => Promise<unknown>;
-  rateLimiter?: InMemoryRateLimiter;
+  rateLimiter?: RateLimiter;
   auditSink?: AuditSink;
 }): Promise<ToolExecutionDecision> {
   const active = requireActiveUser(params.authContext);
@@ -292,8 +299,8 @@ export async function authorizeAndExecuteAiTool(params: {
   }
 
   // Rate limiting per tenant + tool
-  const limiter = params.rateLimiter ?? defaultToolRateLimiter;
-  const rateCheck = limiter.check(
+  const limiter = params.rateLimiter ?? getDefaultToolRateLimiter();
+  const rateCheck = await limiter.check(
     `ai_tool:${resolvedShopId}:${active.uid}:${tool.name}`,
     tool.maxCallsPerMinute,
     60_000,

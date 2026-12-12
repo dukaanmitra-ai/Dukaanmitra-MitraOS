@@ -1,4 +1,4 @@
-import os, sys, json, re, sqlite3, uuid, hmac, hashlib
+import os, sys, io, json, re, uuid, hmac, hashlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -7,6 +7,8 @@ from fastapi import Depends, FastAPI, Request, HTTPException, UploadFile, File, 
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+import db_adapter
+import storage_adapter
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 _REPO_ROOT = Path(BASE_DIR).resolve().parents[1]
@@ -32,6 +34,20 @@ WA_ACCESS_TOKEN = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
 WA_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 
+def validate_production_config() -> None:
+    """Enforce fail-fast startup in production if managed state env vars are missing."""
+    db_adapter.validate_database_config()
+    storage_adapter.validate_storage_config()
+    if db_adapter.is_production():
+        redis_url = os.getenv("REDIS_URL", "").strip()
+        if not redis_url or redis_url.lower() == "memory":
+            raise RuntimeError(
+                "REDIS_URL must be configured to a valid Redis URL in production."
+            )
+
+
+validate_production_config()
+
 app = FastAPI(title="DukaanMitra Universal Business AI", version="0.2.0")
 
 # Mount DukaanMitra AI Engineering Sandbox Router
@@ -42,7 +58,8 @@ except ImportError:
     pass
 uploads_dir = os.path.join(BASE_DIR, "uploads")
 static_dir = os.path.join(BASE_DIR, "static")
-os.makedirs(uploads_dir, exist_ok=True)
+if not db_adapter.is_production() and os.getenv("ALLOW_LOCAL_UPLOADS", "").lower() == "true":
+    os.makedirs(uploads_dir, exist_ok=True)
 if os.path.isdir(static_dir):
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
@@ -52,10 +69,7 @@ def now():
 
 
 def db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys=ON")
-    return conn
+    return db_adapter.get_db(DB_PATH)
 
 
 def init_db():
@@ -112,10 +126,12 @@ def init_db():
           created_at TEXT NOT NULL, UNIQUE(channel, external_user_id)
         );
         """)
-        migrate_sqlite_roles(c)
+        if getattr(c, "backend", "sqlite") == "sqlite":
+            migrate_sqlite_roles(c)
 
 
-init_db()
+if os.getenv("SKIP_INIT_DB", "").lower() != "true":
+    init_db()
 
 # =========================================================================
 # Firebase ID Token Verification & 5-Tier RBAC Guard (Default Deny)
@@ -612,8 +628,14 @@ def audit_history(business_id: str, limit: int = 100, auth: AuthContext = Depend
 
 
 @app.post("/api/uploads")
-async def upload(file: UploadFile = File(...), auth: AuthContext = Depends(verify_request_auth)):
-    enforce_tenant_and_permission(auth, "inventory:write")
+async def upload(
+    file: UploadFile = File(...),
+    tenant_id: Optional[str] = None,
+    x_tenant_id: Optional[str] = Header(default=None),
+    auth: AuthContext = Depends(verify_request_auth),
+):
+    requested_tenant = x_tenant_id or tenant_id
+    enforce_tenant_and_permission(auth, "inventory:write", requested_tenant)
     data = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, "File exceeds 8 MB limit")
@@ -621,9 +643,13 @@ async def upload(file: UploadFile = File(...), auth: AuthContext = Depends(verif
     if ext not in {".png", ".jpg", ".jpeg", ".webp", ".pdf", ".txt", ".csv"}:
         raise HTTPException(415, "Supported files: PNG, JPG, WEBP, PDF, TXT, CSV")
     name = f"{uuid.uuid4()}{ext}"
-    path = os.path.join(uploads_dir, name)
-    with open(path, "wb") as f:
-        f.write(data)
+    resolved_tenant = auth.tenant_id or requested_tenant
+    object_key, storage_uri = storage_adapter.upload_bytes(
+        tenant_id=resolved_tenant,
+        stored_name=name,
+        data=data,
+        content_type=file.content_type,
+    )
     extracted = ""
     if ext in {".txt", ".csv"}:
         extracted = data.decode("utf-8", errors="replace")[:20000]
@@ -631,17 +657,23 @@ async def upload(file: UploadFile = File(...), auth: AuthContext = Depends(verif
         try:
             import pytesseract
             from PIL import Image
-            extracted = pytesseract.image_to_string(Image.open(path))[:20000]
+            extracted = pytesseract.image_to_string(Image.open(io.BytesIO(data)))[:20000]
         except Exception:
             extracted = "OCR is not configured. Install Tesseract and the optional Pillow/pytesseract dependencies."
     elif ext == ".pdf":
         try:
             from pypdf import PdfReader
-            extracted = "\n".join((p.extract_text() or "") for p in PdfReader(path).pages)[:20000]
+            extracted = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(data)).pages)[:20000]
         except Exception:
             extracted = "PDF text extraction is not configured. Install pypdf."
-    return {"filename": file.filename, "stored_name": name, "extracted_text": extracted, "note": "Extracted content is untrusted input; review before importing into live records."}
-
+    return {
+        "filename": file.filename,
+        "stored_name": name,
+        "object_key": object_key,
+        "storage_uri": storage_uri,
+        "extracted_text": extracted,
+        "note": "Extracted content is untrusted input; review before importing into live records.",
+    }
 
 def verify_whatsapp_signature(raw: bytes, signature: Optional[str]):
     if not WA_APP_SECRET:
@@ -693,18 +725,19 @@ async def whatsapp_send(request: Request, auth: AuthContext = Depends(verify_req
 
 
 # Phase 1 Master Blueprint: Connect Extensions (Sales, Outbox, MCP Gateway, Compliance OS)
-try:
-    import extensions
-    extensions.register_extensions(app, db, audit, get_business, DB_PATH)
-except Exception as _e:
-    print(f"Warning: Extensions could not be registered: {_e}")
+if not db_adapter.is_production():
+    try:
+        import extensions
+        extensions.register_extensions(app, db, audit, get_business, DB_PATH)
+    except Exception as _e:
+        print(f"Warning: Extensions could not be registered: {_e}")
 
-# Superintelligence Shared AI Brain & Secure Business Backend Endpoints (/api/v1/ai/*)
-try:
-    import superintelligence
-    superintelligence.register_superintelligence_routes(app, DB_PATH)
-except Exception as _e:
-    print(f"Warning: Superintelligence could not be registered: {_e}")
+    # Superintelligence Shared AI Brain & Secure Business Backend Endpoints (/api/v1/ai/*)
+    try:
+        import superintelligence
+        superintelligence.register_superintelligence_routes(app, DB_PATH)
+    except Exception as _e:
+        print(f"Warning: Superintelligence could not be registered: {_e}")
 
 # Ecosystem Platform Modules (AI Studio, Growth CRM, QR Feedback, Safety & Verticals)
 try:
@@ -714,19 +747,20 @@ except Exception as _e:
     print(f"Warning: Platform modules could not be registered: {_e}")
 
 # Corporate Entity & Governance Endpoints (/api/v1/company/*)
-try:
-    import company_entity
-    company_entity.init_company_db(DB_PATH)
-    company_entity.register_company_routes(app, DB_PATH)
-except Exception as _e:
-    print(f"Warning: Company entity could not be registered: {_e}")
+if not db_adapter.is_production():
+    try:
+        import company_entity
+        company_entity.init_company_db(DB_PATH)
+        company_entity.register_company_routes(app, DB_PATH)
+    except Exception as _e:
+        print(f"Warning: Company entity could not be registered: {_e}")
 
-# DukaanMitra.in Platform, Public Verification, Access & WhatsApp AI Bot (/api/v1/public/*, /api/v1/access/*, /api/v1/whatsapp/*)
-try:
-    import dukaanmitra_platform
-    dukaanmitra_platform.register_platform_integration_routes(app, DB_PATH)
-except Exception as _e:
-    print(f"Warning: DukaanMitra Platform could not be registered: {_e}")
+    # DukaanMitra.in Platform, Public Verification, Access & WhatsApp AI Bot (/api/v1/public/*, /api/v1/access/*, /api/v1/whatsapp/*)
+    try:
+        import dukaanmitra_platform
+        dukaanmitra_platform.register_platform_integration_routes(app, DB_PATH)
+    except Exception as _e:
+        print(f"Warning: DukaanMitra Platform could not be registered: {_e}")
 
 # Mowglai Website Delivery Agent v0.1 Integration
 try:
@@ -739,20 +773,19 @@ except Exception as _e:
 try:
     import ondc_network
     def _get_ondc_db():
-        conn = sqlite3.connect(DB_PATH)
-        conn.row_factory = sqlite3.Row
-        return conn
+        return db_adapter.get_db(DB_PATH)
     app.include_router(ondc_network.get_ondc_router(_get_ondc_db))
 except Exception as _e:
     print(f"Warning: ONDC Network Router could not be registered: {_e}")
 
 
 # DukaanMitra Core Brain Engine (Phase 1 PoC, Phase 2 MVP, Phase 3 MLP, Phase 4 MMP)
-try:
-    import core_brain
-    core_brain.register_core_brain_routes(app, DB_PATH)
-except Exception as _e:
-    print(f"Warning: Core Brain Engine could not be registered: {_e}")
+if not db_adapter.is_production():
+    try:
+        import core_brain
+        core_brain.register_core_brain_routes(app, DB_PATH)
+    except Exception as _e:
+        print(f"Warning: Core Brain Engine could not be registered: {_e}")
 
 # Model Context Protocol (MCP) & ChatGPT/Gemini AI Plugin Router
 try:

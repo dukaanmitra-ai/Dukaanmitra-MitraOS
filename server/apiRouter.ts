@@ -34,8 +34,9 @@ import {
 } from "./security/mcpProxyExecutor";
 import {
   createCorsMiddleware,
+  createDefaultRateLimiter,
   createRateLimitMiddleware,
-  InMemoryRateLimiter,
+  RateLimiter,
   recordSecurityAudit,
   sendSafeError,
   withTimeout,
@@ -87,7 +88,7 @@ export interface ApiRouterDeps {
   n8nWebhookBaseUrl?: string;
   auditSink?: AuditSink;
   allowedOrigins?: Set<string>;
-  rateLimiter?: InMemoryRateLimiter;
+  rateLimiter?: RateLimiter;
   aiMaxRequestsPerMinute?: number;
   munimMaxRequestsPerMinute?: number;
   aiToolExecutor?: AiToolExecutor;
@@ -320,7 +321,7 @@ export function mountHardenedApiRoutes(
   app: Express,
   deps: ApiRouterDeps = {},
 ): void {
-  const rateLimiter = deps.rateLimiter ?? new InMemoryRateLimiter();
+  const rateLimiter = deps.rateLimiter ?? createDefaultRateLimiter();
   const generateText = deps.generateText ?? defaultGenerateCopilotText;
   const aiToolExecutor = deps.aiToolExecutor ?? createDefaultAiToolExecutor();
   const approvalStore = deps.approvalStore ?? createFirestoreApprovalStore();
