@@ -5,8 +5,6 @@ on:
     branches: [main]
     paths:
       - 'apps/core-engine/**'
-      - 'apps/mitra-os-web/**'
-      - 'apps/dukaan-in-next/**'
       - 'apps/ai-services/**'
       - 'apps/whatsapp-gateway/**'
       - 'packages/**'
@@ -19,8 +17,6 @@ on:
     branches: [main]
     paths:
       - 'apps/core-engine/**'
-      - 'apps/mitra-os-web/**'
-      - 'apps/dukaan-in-next/**'
       - 'apps/ai-services/**'
       - 'apps/whatsapp-gateway/**'
       - 'packages/**'
@@ -29,7 +25,7 @@ on:
       - '.github/workflows/deploy.yml'
 
 env:
-  NODE_VERSION: '20'
+  NODE_VERSION: '22'
   PYTHON_VERSION: '3.11'
 
 jobs:
@@ -38,8 +34,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       render: ${{ steps.filter.outputs.render }}
-      mitra_os_web: ${{ steps.filter.outputs.mitra_os_web }}
-      dukaan_in_next: ${{ steps.filter.outputs.dukaan_in_next }}
       docker: ${{ steps.filter.outputs.docker }}
     steps:
       - name: Checkout code
@@ -61,17 +55,11 @@ jobs:
               - 'packages/**'
               - 'render.yaml'
               - 'Dockerfile'
-            mitra_os_web:
-              - 'apps/mitra-os-web/**'
-            dukaan_in_next:
-              - 'apps/dukaan-in-next/**'
             docker:
               - 'Dockerfile'
               - 'apps/core-engine/**'
               - 'apps/ai-services/**'
               - 'apps/whatsapp-gateway/**'
-              - 'apps/mitra-os-web/**'
-              - 'apps/dukaan-in-next/**'
               - 'packages/**'
 
   # Test and Build
@@ -93,39 +81,15 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install Core Engine dependencies
-        run: |
-          cd apps/core-engine
-          npm ci
-
-      - name: Install MitraOS dependencies
-        run: |
-          cd apps/mitra-os-web
-          npm ci
-
-      - name: Install Dukaan.in dependencies
-        run: |
-          cd apps/dukaan-in-next
-          npm ci
+        run: npm --prefix apps/core-engine ci
 
       - name: Install Python dependencies
         run: |
           cd apps/ai-services
-          pip install -r requirements.txt
+          pip install -r requirements.txt pytest httpx
 
       - name: Build Core Engine
-        run: |
-          cd apps/core-engine
-          npm run build
-
-      - name: Build MitraOS
-        run: |
-          cd apps/mitra-os-web
-          npm run build
-
-      - name: Build Dukaan.in
-        run: |
-          cd apps/dukaan-in-next
-          npm run build
+        run: npm --prefix apps/core-engine run build
 
       - name: Run Python tests
         run: |
@@ -138,8 +102,6 @@ jobs:
           name: build-artifacts
           path: |
             apps/core-engine/dist
-            apps/mitra-os-web/dist
-            apps/dukaan-in-next/.next
 
   # Deploy to Render
   deploy-render:
@@ -161,38 +123,8 @@ jobs:
           api-key: ${{ secrets.RENDER_API_KEY }}
           wait-for-success: true
 
-  # Deploy to Vercel (Canonical Production Web Target)
-  deploy-vercel:
-    needs: [changes, test-and-build]
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main' && (needs.changes.outputs.mitra_os_web == 'true' || needs.changes.outputs.dukaan_in_next == 'true')
-    concurrency:
-      group: deploy-vercel-production
-      cancel-in-progress: false
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Deploy MitraOS to Vercel
-        if: needs.changes.outputs.mitra_os_web == 'true'
-        uses: amondnet/vercel-action@v25
-        with:
-          vercel-token: ${{ secrets.VERCEL_TOKEN }}
-          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
-          vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID_MITRAOS }}
-          vercel-args: '--prod'
-          working-directory: ./apps/mitra-os-web
-
-      - name: Deploy Dukaan.in to Vercel
-        if: needs.changes.outputs.dukaan_in_next == 'true'
-        uses: amondnet/vercel-action@v25
-        with:
-          vercel-token: ${{ secrets.VERCEL_TOKEN }}
-          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
-          vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID_DUKAANIN }}
-          vercel-args: '--prod'
-          working-directory: ./apps/dukaan-in-next
+  # Frontend Vercel deployments for dukaanmitra.in are consolidated exclusively
+  # in dukaanmitra-ai/Dukaanmitra.in and intentionally disabled in this repo.
 
   # Docker Build and Push
   docker-build:
